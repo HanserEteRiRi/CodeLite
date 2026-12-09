@@ -1,91 +1,83 @@
 # CodeLite
 
-> A lightweight terminal AI coding assistant built with TypeScript.
+CodeLite is a terminal coding assistant for exploring a repository, editing files, and running development commands. Ask it a question in plain language and follow its replies and tool activity in a full-screen terminal interface.
 
-CodeLite implements a `model → tool → model` agent loop with a full-screen TUI. It brings Claude Code's core design patterns into a compact, readable codebase ideal for learning and extension.
+## Quick start
 
-## Architecture
+You’ll need Git, Node.js (24 recommended), and npm. For model-powered assistance, you’ll also need access to an endpoint that supports the Anthropic Messages API. You can try the interface with the built-in mock model without an API key.
 
-```
-User Input → TUI → Agent Loop → Anthropic API
-                   ├─ Context Compression (5 strategies)
-                   ├─ Tool Execution (13 built-in tools)
-                   ├─ Permission Check (path / command / edit)
-                   └─ Session Persistence (JSONL)
+```sh
+git clone https://github.com/HanserEteRiRi/CodeLite.git
+cd CodeLite
+npm ci
 ```
 
-## Features
-
-**Agent Loop** — Multi-step `model → tool → model` cycle within a single user turn, with progress tracking and retry logic.
-
-**Full-Screen TUI** — Interactive terminal interface with virtual scrolling, mouse text selection, permission prompts, and real-time rendering.
-
-**Context Compression** — Five strategies keep you within model limits:
-
-| Strategy | Trigger | Description |
-|----------|---------|-------------|
-| Auto Compact | 85% utilization | LLM summarization of older messages |
-| Snip Compact | `/snip` or auto | Deterministic middle-context removal |
-| Context Collapse | `/collapse` or auto | Project summaries without deleting transcript |
-| Micro Compact | Auto | Inline trimming of oversized tool outputs |
-| Manual Compact | `/compact` | User-initiated LLM compression |
-
-**Permission System** — Three-tier security with allowlist/denylist and interactive approval for path access, dangerous commands, and file edits.
-
-**Session Management** — Append-only JSONL logs per working directory at `~/.code-lite/projects/`. Resume, fork, rename, and auto-cleanup after 30 days.
-
-**MCP Support** — Model Context Protocol via stdio and Streamable HTTP. Auto protocol negotiation and tool wrapping (`mcp__server__tool`).
-
-**Skills System** — Local `SKILL.md` workflows discovered from project and user directories.
-
-**Built-in Tools** — `read-file` · `write-file` · `edit-file` · `patch-file` · `modify-file` · `grep-files` · `list-files` · `run-command` · `web-fetch` · `web-search` · `ask-user` · `load-skill`
-
-## Quick Start
-
-```bash
-npm install
-npm run dev        # Run with tsx
-npm test           # 162 tests
-npm run check      # TypeScript type-check
-```
-
-## Configuration
-
-Create `~/.code-lite/settings.json`:
+Create `.code-lite/settings.json` in your home directory and replace the model ID and API key with your own values. On macOS or Linux, the file is `~/.code-lite/settings.json`. On Windows, it’s `%USERPROFILE%\.code-lite\settings.json`.
 
 ```json
 {
-  "model": "claude-sonnet-4-6",
+  "model": "your-model-id",
   "env": {
-    "ANTHROPIC_BASE_URL": "<your-api-endpoint>",
-    "ANTHROPIC_AUTH_TOKEN": "<your-auth-token>"
+    "ANTHROPIC_BASE_URL": "https://api.anthropic.com",
+    "ANTHROPIC_API_KEY": "your-api-key"
   }
 }
 ```
 
-Or set environment variables: `CODE_LITE_MODEL`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`.
+Use your provider’s base URL if it differs from the example. For an endpoint that uses bearer authentication, set `ANTHROPIC_AUTH_TOKEN` in place of `ANTHROPIC_API_KEY`.
 
-## Project Structure
+```sh
+npm run dev
+```
 
+Try asking “Which file starts the app, and how does it handle a user request?” Use `/help` to see the available commands and `/exit` to quit.
+
+### Try it without an API key
+
+On macOS or Linux, start the mock model with the following command.
+
+```sh
+CODE_LITE_MODEL_MODE=mock npm run dev
 ```
-src/
-├── index.ts              Entry point
-├── agent-loop.ts         Multi-step turn orchestrator
-├── anthropic-adapter.ts  Anthropic Messages API adapter
-├── tty-app.ts            Full-screen interactive TUI (~2200 lines)
-├── tool.ts               ToolRegistry with Zod validation
-├── config.ts             Runtime config from ~/.code-lite/settings.json
-├── permissions.ts        PermissionManager (path/command/edit)
-├── session.ts            JSONL session persistence
-├── prompt.ts             System prompt builder
-├── skills.ts             Skill discovery and loading
-├── mcp.ts                MCP client (stdio + HTTP)
-├── compact/              5 context compression strategies
-├── tools/                13 built-in tool definitions
-├── tui/                  Terminal UI rendering
-└── utils/                Token estimation, errors, web utils
+
+In PowerShell, unset the variable after exiting to return to your normal configuration.
+
+```powershell
+$env:CODE_LITE_MODEL_MODE = 'mock'
+npm run dev
+Remove-Item Env:CODE_LITE_MODEL_MODE
 ```
+
+In mock mode, `/ls` lists files and `/read README.md` shows this file. The built-in model returns scripted responses.
+
+## Working in a session
+
+| Command | What it does |
+| --- | --- |
+| `/help` | Show available commands. |
+| `/status` | Check the current model and configuration. |
+| `/resume` | Choose a saved session to continue. |
+| `/fork` | Copy the current session so you can try another approach. |
+| `/compact` | Summarize earlier conversation to free up model context. |
+| `/mcp` and `/skills` | Show MCP connections and discovered workflows. |
+
+CodeLite can ask for approval before edits, shell commands, or access outside the workspace. Conversations are saved locally by working directory under `~/.code-lite/projects/`.
+
+## Extensions
+
+- **MCP tools** can connect over stdio or Streamable HTTP. Run `npm run dev -- mcp list` to inspect the configuration or `npm run dev -- --help` for management commands.
+- **Skills** are reusable workflows defined in `SKILL.md` files. Put them in `.code-lite/skills/<name>/` inside your working directory or in `~/.code-lite/skills/<name>/` for use across projects. The project-local skills directory is ignored by Git in this repository.
+
+## Development
+
+```sh
+npm run check
+npm run lint
+npm test
+```
+
+Start with the [CLI entry point](src/index.ts) or the [agent loop](src/agent-loop.ts) to see how the interface, model, and tools fit together.
 
 ## License
 
-MIT
+[MIT](LICENSE)
