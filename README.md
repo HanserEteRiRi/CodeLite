@@ -17,3 +17,24 @@ node --test tests/cli.test.ts
 打开 [程序入口](src/main.ts)，找到 `process.argv.slice(2)`。Node.js 将运行程序的位置和脚本路径放在参数列表的前两项，剩余部分才是你输入的选项。
 
 试着把 `--help` 换成 `-h`，再换成 `--oops`。每次运行后，在 PowerShell 输入 `$LASTEXITCODE`。帮助命令返回 0，参数错误返回 1。[自动化测试](tests/cli.test.ts) 会启动独立进程检查输出和这个数字。
+
+## 第 2 步 · 将判断和输出分开
+
+在 [cli.ts](src/cli.ts) 中，`parseArgs` 接收字符串数组，返回一个表示判断结果的字符串。在 [main.ts](src/main.ts) 中，程序读取真实参数，再根据结果决定输出内容和退出状态。
+
+| 传给 parseArgs 的数组 | 返回值 | 终端行为 |
+|---|---|---|
+| `[]` 或 `['-h']` | `'help'` | 显示帮助，退出码 0 |
+| `['--oops']` | `'unknown'` | 提示无法识别参数，退出码 1 |
+| `['--help', 'extra']` | `'too-many'` | 提示参数过多，退出码 1 |
+
+试试以下两条命令。第一条直接调用函数，第二条运行完整程序。它们使用相同的输入。
+
+```powershell
+node --input-type=module -e "import { parseArgs } from './src/cli.ts'; console.log(parseArgs(['--help', 'extra']))"
+node src/main.ts --help extra
+```
+
+第一条输出 `too-many`，第二条给出中文提示。[测试文件](tests/cli.test.ts) 也分成两种检查。单元测试直接检查函数返回值，进程测试检查用户能看到的输出和退出码。
+
+找一找 `helpAliases` 的两个用途。`includes` 判断输入是否在列表中，`join` 把同一列表拼成帮助文本。这样新增帮助别名时，只需要改一处定义。

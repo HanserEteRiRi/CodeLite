@@ -2,8 +2,16 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from '../src/cli.ts'
 
 const entry = fileURLToPath(new URL('../src/main.ts', import.meta.url))
+
+test('参数解析可以直接传入数组，无需启动终端进程', () => {
+  assert.equal(parseArgs([]), 'help')
+  assert.equal(parseArgs(['-h']), 'help')
+  assert.equal(parseArgs(['--oops']), 'unknown')
+  assert.equal(parseArgs(['--help', 'extra']), 'too-many')
+})
 
 function runCli(...args: string[]) {
   const result = spawnSync(process.execPath, [entry, ...args], {
@@ -18,7 +26,7 @@ test('直接启动和请求帮助时显示相同用法', () => {
   const help = runCli('--help')
   assert.equal(help.status, 0)
   assert.match(help.stdout, /CodeLite/)
-  assert.match(help.stdout, /--help/)
+  assert.match(help.stdout, /-h, --help, help/)
   assert.equal(help.stderr, '')
 
   for (const args of [[], ['-h'], ['help']]) {
@@ -32,5 +40,14 @@ test('输入未知参数时提示如何查看帮助，并返回失败状态', ()
   const result = runCli('--oops')
   assert.equal(result.status, 1)
   assert.equal(result.stdout, '')
+  assert.match(result.stderr, /无法识别参数/)
+  assert.match(result.stderr, /--help/)
+})
+
+test('帮助命令后多写参数时，单独提示参数过多', () => {
+  const result = runCli('--help', 'extra')
+  assert.equal(result.status, 1)
+  assert.equal(result.stdout, '')
+  assert.match(result.stderr, /参数过多/)
   assert.match(result.stderr, /--help/)
 })
