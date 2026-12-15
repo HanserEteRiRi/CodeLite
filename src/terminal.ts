@@ -21,7 +21,7 @@ function summarize(name: string | undefined, output: string): string {
     const page = JSON.parse(output) as { entries: { name: string }[] }
     return page.entries.map(entry => entry.name).join('、')
   }
-  if (name === 'read_file') {
+  if (name === 'read_file' || name === 'read_tool_result') {
     const page = JSON.parse(output) as { content: string }
     return page.content.trimEnd()
   }
@@ -86,7 +86,7 @@ async function chatLoop(
   readLine: (prompt: string) => Promise<string | undefined>,
   signal: AbortSignal,
 ) {
-  display('会话仅保存在内存中。每次请求会携带此前的对话和工具结果。')
+  display('每次请求会携带此前的对话和工具结果或预览。')
   display(chatHelp)
   while (!signal.aborted) {
     const line = await readLine('你  > ')
@@ -100,7 +100,7 @@ async function chatLoop(
       continue
     }
     if (input === '/clear') {
-      chat.clear()
+      await chat.clear()
       display('已清空对话上下文，工作区文件保持现状。')
       continue
     }
@@ -184,6 +184,7 @@ async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<nu
   try {
     if (config) {
       display(`CodeLite · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
+      display('大型工具结果会临时保存到本机，清空会话或正常退出时清理。')
       let streaming = false
       let usage: TokenUsage | undefined
       const options: Parameters<typeof createChat>[1] = {
@@ -207,6 +208,10 @@ async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<nu
         onUsage(value) {
           usage = value
         },
+        onPreview(bytes, saved) {
+          const state = saved ? '完整结果已暂存，可按需分段读取' : '暂存失败，无法继续读取'
+          display(`  工具结果 ${bytes} 字节，仅向模型提供预览。${state}。`)
+        },
         onEvent(event) {
           const alreadyShown = streaming && event.type === 'assistant.final'
           if (streaming) console.log()
@@ -220,7 +225,11 @@ async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<nu
       }
       if (prompt === undefined) {
         const chat = await createChat(config, options)
-        return await chatLoop(chat, readLine, signal)
+        try {
+          return await chatLoop(chat, readLine, signal)
+        } finally {
+          await chat.clear()
+        }
       }
       const turn = await runAsk(prompt, config, options)
       if (turn.status === 'cancelled') return 130

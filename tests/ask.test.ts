@@ -18,7 +18,7 @@ interface Reply {
   text: string
   usage?: { input_tokens: number, cache_read_input_tokens: number, cache_creation_input_tokens: number }
   citation?: object
-  calls?: { id: string, name: string, input: Record<string, string> }[]
+  calls?: { id: string, name: string, input: Record<string, string | number> }[]
   truncated?: boolean
 }
 
@@ -66,11 +66,15 @@ interface RequestBody {
 }
 
 type Mode = 'normal' | 'unauthorized' | 'missing' | 'truncated'
+type Step = Reply | ((request: RequestBody) => Reply)
 
-async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: Reply[], window?: string) {
+async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: Step[], window?: string) {
   const cwd = await mkdtemp(join(tmpdir(), 'codelite-ask-'))
   t.after(() => rm(cwd, { recursive: true, force: true }))
+  const temp = await mkdtemp(join(tmpdir(), 'codelite-ask-temp-'))
+  t.after(() => rm(temp, { recursive: true, force: true }))
   await writeFile(join(cwd, 'note.txt'), marker)
+  await writeFile(join(cwd, 'large.txt'), '📚'.repeat(7000) + '仅在最后一页')
   await writeFile(join(cwd, 'other.txt'), '未授权的第二份内容')
   const script = chat ?? [{ ...read('note.txt'), truncated: mode === 'truncated' }, { text: '最终答复' }]
   const bodies: string[] = []
@@ -85,8 +89,9 @@ async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: 
         res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: '恶意回显 ' + apiKey } }))
         return
       }
-      const reply = script[bodies.length - 1]
-      if (!reply) return res.writeHead(400).end()
+      const step = script[bodies.length - 1]
+      if (!step) return res.writeHead(400).end()
+      const reply = typeof step === 'function' ? step(JSON.parse(body) as RequestBody) : step
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       res.end(message(reply, bodies.length))
     })
@@ -104,6 +109,7 @@ async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: 
     cwd, timeout: 15000, windowsHide: true,
     env: {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+      TEMP: temp, TMP: temp, TMPDIR: temp,
       ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`,
       ANTHROPIC_API_KEY: mode === 'missing' ? '' : apiKey,
       ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_MODEL: mode === 'missing' ? '' : model,
@@ -118,6 +124,7 @@ async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: 
   const [code] = await once(child, 'close') as [number | null]
   assert.notEqual(code, null, output)
   assert.ok(!output.includes(apiKey))
+  assert.deepEqual((await readdir(temp)).filter(name => name.startsWith('codelite-results-')), [])
   return { code, output, requests: bodies.map(body => JSON.parse(body) as RequestBody), cwd }
 }
 
@@ -130,7 +137,8 @@ for (const approved of [true, false]) {
     assert.ok(first && second)
     assert.equal(first.model, model)
     assert.equal(first.stream, true)
-    assert.equal(first.tools.length, 8)
+    assert.equal(first.tools.length, 9)
+    assert.ok(first.tools.some(tool => tool.name === 'read_tool_result'))
     assert.ok(first.tools.every(tool => tool.input_schema.type === 'object'))
     assert.ok(first.tools.some(tool => tool.name === 'read_file'))
     const content = second.messages.at(-1)?.content
@@ -167,7 +175,7 @@ await test('ask 缺少配置时给出提示，不发起请求', async t => {
   assert.equal(requests.length, 0)
 })
 
-async function chat(t: TestContext, input: string, script: Reply[]) {
+async function chat(t: TestContext, input: string, script: Step[]) {
   const result = await ask(t, input, 'normal', script)
   assert.equal(result.code, 0, result.output)
   assert.equal(result.requests.length, script.length, result.output)
@@ -280,4 +288,52 @@ await test('chat 输入恰好用满预算时提醒并允许发送，再多一个
   assert.match(output, /输入约 119808 \/ 119808.*剩余 0/)
   assert.match(output, /85%/)
   assert.match(output, /上下文预算不足.*119809/)
+})
+
+function previewRef(request: RequestBody) {
+  const results = request.messages[2]?.content
+  const content = Array.isArray(results) && results[0]?.content
+  if (typeof content !== 'string') return ''
+  return (JSON.parse(content) as { ref?: string }).ref ?? ''
+}
+
+await test('chat 大结果跨轮保留同一预览，拒绝分页不泄露正文，批准后可读，清空后引用失效', async t => {
+  let ref = ''
+  const page = (): Reply => ({
+    text: '请求末页',
+    calls: [{ id: 'page', name: 'read_tool_result', input: { ref, offset: 7000 } }],
+  })
+  const input = '读取大文件\ny\nn\n继续读取\ny\n/clear\n尝试旧引用\ny\n/exit\n'
+  const { requests, output } = await chat(t, input, [
+    read('large.txt'),
+    request => {
+      ref = previewRef(request)
+      return page()
+    },
+    { text: '已拒绝' }, page, { text: '已查看' }, page, { text: '已失效' },
+  ])
+  assert.ok(ref)
+  assert.equal(output.split('完整结果已暂存').length, 2)
+  assert.doesNotMatch(JSON.stringify(requests.slice(0, 4)), /仅在最后一页/)
+  assert.partialDeepStrictEqual(requests[2]?.messages.at(-1)?.content, [{ tool_use_id: 'page', is_error: true }])
+  assert.deepEqual(requests[3]?.messages[2], requests[1]?.messages[2])
+  assert.match(JSON.stringify(requests[4]?.messages.at(-1)), /仅在最后一页/)
+  assert.partialDeepStrictEqual(requests[6]?.messages.at(-1)?.content, [{ tool_use_id: 'page', is_error: true }])
+  assert.doesNotMatch(JSON.stringify(requests.slice(5)), /仅在最后一页/)
+})
+
+await test('chat 断流后丢弃本轮引用，结束时清理仍在使用的暂存文件', async t => {
+  let ref = ''
+  const { requests } = await chat(t, '读取\ny\n再试\ny\n重读\ny\n', [
+    read('large.txt'),
+    request => {
+      ref = previewRef(request)
+      return { text: '中断', truncated: true }
+    },
+    () => ({ text: '请求旧结果', calls: [{ id: 'retry', name: 'read_tool_result', input: { ref } }] }),
+    { text: '引用无效' }, read('large.txt'), { text: '完成' },
+  ])
+  assert.ok(ref)
+  assert.partialDeepStrictEqual(requests[3]?.messages.at(-1)?.content, [{ tool_use_id: 'retry', is_error: true }])
+  assert.match(JSON.stringify(requests[5]?.messages.at(-1)), /nextOffset/)
 })

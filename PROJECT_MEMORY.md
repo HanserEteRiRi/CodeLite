@@ -105,3 +105,9 @@ tests/ask.test.ts 使用本地回环服务检查会话清空、断流恢复、�
 src/core/context.ts 管理每次模型请求的 Token 预算。CODELITE_CONTEXT_WINDOW 默认 128000，输出预留与请求的 max_tokens 共用 8192。src/anthropic.ts 在每次请求前检查系统提示、工具声明和完整消息，有有效用量时按最近一次输入（含缓存）加输出校准，仅估算之后的追加消息。校准点依赖前缀不变，未来裁剪或替换历史时需同步失效。
 
 chat 用 /context 本地查看预算，/clear 同时清空历史和校准点。ask 和 chat 在预计输入达到 85% 时提醒，超过上限时由 Agent 记录停止原因，不发送该次请求。tests/context.test.ts 和 tests/ask.test.ts 覆盖估算、缓存合计、异常计数、预算边界、工具返回后拦截和失败回合隔离。使用本地回环服务，未实测云端。按 UTF-8 字节数除以 3 的估算有误差，尚无自动裁剪或压缩。
+
+## 2026-12-16 · 第 18 步
+
+src/ask.ts 在 ask 和 chat 中为每轮创建独立的结果投影。src/core/result-budget.ts 先限制单项 24000 和同批 60000 个 UTF-8 字节，后续由模型适配器检查整个请求的 Token 预算。回合原始事件保持完整，模型请求与历史归档共用同一预览。src/tools/tool-results.ts 为会话管理临时目录和随机引用，第 9 个工具 read_tool_result 逐次审批，按码点分页并校验 SHA-256。
+
+tests/tool-results.test.ts 与 tests/ask.test.ts 覆盖字节阈值、Unicode、转义、暂存失败、篡改、审批、跨轮复用和断流清理。正常退出和 /clear 都会清理暂存目录，失败回合丢弃新增引用。异常终止可能留下明文临时文件，尚未实现持久会话或历史压缩。使用模拟服务，未调用云端。

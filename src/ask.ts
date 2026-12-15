@@ -3,11 +3,13 @@ import type Anthropic from '@anthropic-ai/sdk'
 import { runAgentTurn } from './core/agent.ts'
 import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
 import { DEFAULT_CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, type ContextBudget, type TokenUsage } from './core/context.ts'
+import { createResultProjection } from './core/result-budget.ts'
 import { createToolRegistry } from './core/tools.ts'
 import { replayTurn, type ToolCall, type TurnEvent } from './core/turn.ts'
 import { askUserTool } from './tools/ask-user.ts'
 import { createCommandTool } from './tools/command.ts'
 import { createFileTools } from './tools/files.ts'
+import { createResultStore } from './tools/tool-results.ts'
 
 export function modelConfig(env: NodeJS.ProcessEnv) {
   const model = env.ANTHROPIC_MODEL?.trim()
@@ -45,6 +47,7 @@ const schemas: Record<string, Anthropic.Tool['input_schema']> = {
   ask_user: schema({ question: nonempty }, ['question']),
   list_files: schema({ ...page, limit: integer(1, 200) }),
   read_file: schema({ ...page, limit: integer(1, 20000) }, ['path']),
+  read_tool_result: schema({ ref: nonempty, offset: integer(0), limit: integer(1, 2000) }, ['ref']),
   grep_files: schema({
     path: nonempty, pattern: nonempty, regex: { type: 'boolean' }, limit: integer(1, 200),
   }, ['pattern']),
@@ -69,14 +72,16 @@ interface AskOptions {
   onError: (message: string) => void
   onBudget?: (budget: ContextBudget) => void
   onUsage?: (usage: TokenUsage) => void
+  onPreview?: (bytes: number, saved: boolean) => void
 }
 
 type ModelConfig = Exclude<ReturnType<typeof modelConfig>, string>
 
 export async function createChat(config: ModelConfig, options: AskOptions) {
   const root = process.cwd()
+  const store = createResultStore()
   const { catalog, executeTool } = createToolRegistry([
-    askUserTool, ...await createFileTools(root), await createCommandTool(root),
+    askUserTool, ...await createFileTools(root), await createCommandTool(root), store.tool,
   ])
   const tools = catalog.map(tool => {
     const input_schema = schemas[tool.name]
@@ -95,33 +100,67 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
     if (busy) throw new Error('当前回合尚未结束')
   }
 
+  function cleanupFailed() {
+    options.onError('未能完全清理本次会话的临时工具结果，本机临时目录中可能仍有副本。')
+  }
+
   async function send(prompt: string) {
     ensureIdle()
     busy = true
+    const refs: string[] = []
+    let remembered = false
     try {
       const model = session.startTurn()
+      const project = createResultProjection(async output => {
+        const bytes = Buffer.byteLength(output)
+        try {
+          const ref = await store.save(output)
+          refs.push(ref)
+          options.onPreview?.(bytes, true)
+          return ref
+        } catch (error) {
+          options.onPreview?.(bytes, false)
+          throw error
+        }
+      })
       const events = await runAgentTurn({
-        turnId: randomUUID(), userMessage: prompt, model,
+        turnId: randomUUID(), userMessage: prompt,
+        model: {
+          async respond(messages, signal) {
+            return model.respond(await project(messages), signal)
+          },
+        },
         signal: options.signal, onEvent: options.onEvent,
         reviewEdit: options.reviewEdit, reviewCommand: options.reviewCommand,
         async executeTool(call, signal, permissions) {
-          if (['list_files', 'read_file', 'grep_files'].includes(call.name) && !await options.confirmRead(call)) {
+          if (['list_files', 'read_file', 'grep_files', 'read_tool_result'].includes(call.name) &&
+              !await options.confirmRead(call)) {
             return { status: 'denied', output: '用户未授权读取并回传结果' }
           }
           return executeTool(call, signal, permissions)
         },
       })
       const turn = replayTurn(events)
-      if (turn.status === 'completed' || turn.status === 'waiting') model.remember(events)
+      if (turn.status === 'completed' || turn.status === 'waiting') {
+        model.remember(await project(events))
+        remembered = true
+      }
       return turn
     } finally {
+      if (!remembered) await store.discard(refs).catch(cleanupFailed)
       busy = false
     }
   }
 
-  function clear() {
+  async function clear() {
     ensureIdle()
-    session.clear()
+    busy = true
+    try {
+      session.clear()
+      await store.clear().catch(cleanupFailed)
+    } finally {
+      busy = false
+    }
   }
 
   return { send, clear, context: () => session.context() }
@@ -129,5 +168,9 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
 
 export async function runAsk(prompt: string, config: ModelConfig, options: AskOptions) {
   const chat = await createChat(config, options)
-  return chat.send(prompt)
+  try {
+    return await chat.send(prompt)
+  } finally {
+    await chat.clear()
+  }
 }
