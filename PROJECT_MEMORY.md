@@ -37,3 +37,9 @@ tests/turn.test.ts 覆盖直接答复、乱序结果、缺失结果、提问、�
 src/core/model.ts 的 requestModelStep 根据回合历史请求一次模型回复，只返回新增事件。模型消息保留来源和顺序，省略 turnId。src/core/mock-model.ts 的 createMockModel 按脚本提供离线回复。
 
 tests/model.test.ts 覆盖进度、批量调用、乱序成功与失败结果、答复、追问、请求拦截、取消、脚本耗尽和非法回复。工具结果由测试提供。尚未接入真实模型、工具执行、自动循环或 CLI。
+
+## 2026-12-15 · 第 7 步
+
+src/core/agent.ts 的 runAgentTurn 串行执行注入的工具，自动请求下一步模型回复，返回可回放的完整事件。默认最多请求模型 12 次。工具追问时取消同批剩余调用并等待用户。执行中取消且工具未返回结果时，该调用保留为 unresolved。
+
+tests/agent.test.ts 覆盖批量调用、异常处理、模型和工具追问、步数上限与取消。当前使用离线模拟模型和工具，尚未接入真实工具、网络或 CLI。

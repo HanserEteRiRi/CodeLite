@@ -76,4 +76,10 @@ node src/main.ts --help extra
 
 [模型接口](src/core/model.ts) 让回合逻辑可以用[预设回复](src/core/mock-model.ts) 离线测试。每次调用 `requestModelStep` 只请求一次，返回本次新增的事件。调用方把这些事件追加到历史中，遇到工具请求时，先补齐每个调用的结果再请求下一步。
 
-运行 `node --test tests/model.test.ts` 查看进度、批量工具请求、乱序返回结果、最终答复和追问等场景。测试手动提供工具结果，当前没有联网、执行工具或自动循环，CLI 行为不变。
+运行 `node --test tests/model.test.ts` 查看进度、批量工具请求、乱序返回结果、最终答复和追问等场景。这组测试手动提供工具结果。
+
+## 第 7 步 · 自动推进一轮对话
+
+[执行循环](src/core/agent.ts) 的 `runAgentTurn` 从用户消息开始，每次请求一次模型，按顺序执行同批工具调用，把结果交给模型继续处理。模型或工具提出问题时，循环停下等待用户。返回的完整事件可用 `replayTurn` 回放。
+
+每轮默认最多请求模型 12 次，可通过 `maxSteps` 调整。运行 `node --test tests/agent.test.ts` 离线验证正常答复、追问、失败、取消和步数上限。测试使用预设回复和模拟工具，尚未联网或接入真实工具与 CLI。

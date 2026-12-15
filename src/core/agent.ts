@@ -1,0 +1,79 @@
+import { requestModelStep, type Model } from './model.ts'
+import { replayTurn, type ToolCall, type ToolResult, type TurnEvent } from './turn.ts'
+
+export type ToolExecutor = (
+  call: ToolCall,
+  signal?: AbortSignal,
+) => Promise<ToolResult | { question: string }>
+
+export interface AgentOptions {
+  turnId: string
+  userMessage: string
+  model: Model
+  executeTool: ToolExecutor
+  maxSteps?: number
+  signal?: AbortSignal
+}
+
+/** 每一步只计一次模型请求，同批工具按请求顺序执行。 */
+export async function runAgentTurn(options: AgentOptions): Promise<TurnEvent[]> {
+  const { turnId, userMessage, model, executeTool, maxSteps = 12, signal } = options
+  if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) {
+    throw new RangeError('maxSteps 必须是正安全整数')
+  }
+  const events: TurnEvent[] = [{ turnId, type: 'user.message', text: userMessage }]
+  replayTurn(events)
+
+  function stop(reason: string): TurnEvent[] {
+    events.push(signal?.aborted
+      ? { turnId, type: 'turn.stopped', status: 'cancelled', reason: '回合已取消' }
+      : { turnId, type: 'turn.stopped', status: 'failed', reason })
+    return events
+  }
+
+  for (let step = 0; step < maxSteps; step++) {
+    let next: TurnEvent[]
+    try {
+      next = await requestModelStep(model, events, signal)
+      signal?.throwIfAborted()
+    } catch {
+      return stop('模型请求失败')
+    }
+    events.push(...next)
+
+    let question: string | undefined
+    for (const event of next) {
+      if (event.type === 'assistant.final' || event.type === 'assistant.question') return events
+      if (event.type !== 'tool.requested') continue
+      const callId = event.call.id
+      let result: ToolResult
+      if (signal?.aborted || question !== undefined) {
+        result = { status: 'cancelled', output: '工具未执行' }
+      } else {
+        try {
+          const reply = await executeTool(structuredClone(event.call), signal)
+          if ('question' in reply) {
+            question = reply.question
+            result = question.trim()
+              ? { status: 'success', output: question }
+              : { status: 'error', output: '工具返回的问题为空' }
+          } else {
+            result = reply
+          }
+        } catch {
+          // 取消时无法确认正在执行的调用是否完成，留给回放标记为 unresolved。
+          if (signal?.aborted) continue
+          result = { status: 'error', output: '工具执行失败' }
+        }
+      }
+      events.push({ turnId, type: 'tool.result', callId, status: result.status, output: result.output })
+    }
+    if (signal?.aborted) break
+    if (question !== undefined) {
+      if (!question.trim()) return stop('工具返回的问题为空')
+      events.push({ turnId, type: 'assistant.question', text: question })
+      return events
+    }
+  }
+  return stop('模型请求次数已达上限')
+}
