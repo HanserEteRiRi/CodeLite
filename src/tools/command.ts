@@ -25,6 +25,7 @@ export async function createCommandTool(root: string): Promise<Tool> {
   const resolveTarget = await openWorkspace(root)
   return defineTool({
     name: 'run_command',
+    compactable: true,
     description: '逐次审批后运行前台程序。command 为程序名，args 为字符串数组，cwd 为相对目录，timeoutMs 默认 30000。',
     parse: parseCommand,
     async run(input, signal, { approveCommand }): Promise<ToolResult> {

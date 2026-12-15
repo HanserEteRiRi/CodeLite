@@ -18,6 +18,8 @@ const noPermissions: ToolPermissions = {
 interface ToolInfo {
   readonly name: string
   readonly description: string
+  /** 只影响模型看到的旧成功结果，默认保留正文。 */
+  readonly compactable?: boolean
 }
 
 export interface Tool extends ToolInfo {
@@ -34,10 +36,11 @@ interface ToolDefinition<T> extends ToolInfo {
 }
 
 /** 每个工具在闭包内保留自己的参数类型，注册表只接触统一的调用接口。 */
-export function defineTool<T>({ name, description, parse, run }: ToolDefinition<T>): Tool {
+export function defineTool<T>({ name, description, compactable = false, parse, run }: ToolDefinition<T>): Tool {
   return {
     name,
     description,
+    compactable,
     execute(input, signal, permissions = noPermissions) {
       let parsed: T | undefined
       try {
@@ -74,5 +77,7 @@ export function createToolRegistry(tools: readonly Tool[]) {
     }
   }
 
-  return { catalog: Object.freeze(catalog), executeTool }
+  // 压缩策略是本地元数据，不随工具参数规范发给模型。
+  const compactableTools = new Set(tools.filter(tool => tool.compactable).map(tool => tool.name))
+  return { catalog: Object.freeze(catalog), executeTool, compactableTools }
 }

@@ -73,6 +73,7 @@ interface AskOptions {
   onBudget?: (budget: ContextBudget) => void
   onUsage?: (usage: TokenUsage) => void
   onPreview?: (bytes: number, saved: boolean) => void
+  onCompact?: (count: number, savedBytes: number) => void
 }
 
 type ModelConfig = Exclude<ReturnType<typeof modelConfig>, string>
@@ -80,7 +81,7 @@ type ModelConfig = Exclude<ReturnType<typeof modelConfig>, string>
 export async function createChat(config: ModelConfig, options: AskOptions) {
   const root = process.cwd()
   const store = createResultStore()
-  const { catalog, executeTool } = createToolRegistry([
+  const { catalog, executeTool, compactableTools } = createToolRegistry([
     askUserTool, ...await createFileTools(root), await createCommandTool(root), store.tool,
   ])
   const tools = catalog.map(tool => {
@@ -90,7 +91,8 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
   })
   const { createAnthropicSession } = await import('./anthropic.ts')
   const session = createAnthropicSession({
-    ...config, tools, onText: options.onText, onError: options.onError,
+    ...config, tools, compactableTools, onText: options.onText, onError: options.onError,
+    onCompact: (count, savedBytes) => options.onCompact?.(count, savedBytes),
     onBudget: budget => options.onBudget?.(budget),
     onUsage: usage => options.onUsage?.(usage),
   })

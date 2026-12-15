@@ -337,3 +337,96 @@ await test('chat 断流后丢弃本轮引用，结束时清理仍在使用的暂
   assert.partialDeepStrictEqual(requests[3]?.messages.at(-1)?.content, [{ tool_use_id: 'retry', is_error: true }])
   assert.match(JSON.stringify(requests[5]?.messages.at(-1)), /nextOffset/)
 })
+
+function usageFor(input: number) {
+  return { input_tokens: input, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+}
+
+const fiveReads = {
+  text: '分段查看',
+  calls: [8000, 1000, 1000, 1000, 1000].map((limit, index) => ({
+    id: 'read_' + index, name: 'read_file', input: { path: 'large.txt', limit, offset: index * 1000 },
+  })),
+}
+const approvals = '查看文件\ny\ny\ny\ny\ny\n'
+
+await test('chat 在 50% 时轻量压缩，保护首次结果，后续请求沿用缩短后的内容和有效引用', async t => {
+  const extra = Math.ceil(Buffer.byteLength(JSON.stringify([{ role: 'user', content: '甲' }])) / 3)
+  // 服务返回的 5 个输出 Token 也计入下一次输入。
+  const threshold = 119808 / 2 - 5 - extra
+  const { requests, output } = await chat(t, approvals + '甲\n乙\ny\n丙\n/clear\n新会话\n', [
+    { ...fiveReads, usage: usageFor(60000) },
+    { text: '已读取', usage: usageFor(threshold - 1) },
+    { text: '仍保留', usage: usageFor(threshold) },
+    request => ({
+      text: '读取末页', calls: [
+        { id: 'page', name: 'read_tool_result', input: { ref: previewRef(request), offset: 7000 } },
+      ],
+    }),
+    { text: '已读取末页' }, { text: '继续对话' }, { text: '重新开始' },
+  ])
+  const initial = requests[1]?.messages[2]?.content
+  const compacted = requests[3]?.messages[2]?.content
+  assert.ok(Array.isArray(initial) && Array.isArray(compacted))
+  assert.equal(initial.length, 5)
+  assert.doesNotMatch(JSON.stringify(initial), /已省略/)
+  assert.deepEqual(requests[2]?.messages[2]?.content, initial)
+  assert.equal(JSON.stringify(compacted).split('已省略').length, 3)
+  assert.deepEqual(compacted.slice(2), initial.slice(2))
+  assert.deepEqual(requests[4]?.messages[2]?.content, compacted)
+  assert.match(JSON.stringify(requests[4]?.messages.at(-1)), /仅在最后一页/)
+  assert.deepEqual(requests[5]?.messages[2]?.content, compacted)
+  assert.deepEqual(requests[6]?.messages, [{ role: 'user', content: '新会话' }])
+  assert.equal(output.split('轻量压缩').length, 2)
+  assert.ok(requests[0]?.tools.every(tool => !Object.hasOwn(tool, 'compactable')))
+})
+
+await test('chat 压缩使旧校准失效，断流回滚后仍可重新压缩', async t => {
+  const { requests, output } = await chat(t, approvals + '第一次\n/context\n重试\n/context\n', [
+    fiveReads, { text: '已读取', usage: usageFor(119803) },
+    { text: '未完成', truncated: true }, { text: '恢复成功', usage: usageFor(5000) },
+  ])
+  assert.match(output, /输入约 119808 \/ 119808.*输入约 5005 \/ 119808/s)
+  assert.equal(output.split('轻量压缩').length, 3)
+  assert.deepEqual(requests[2]?.messages[2], requests[3]?.messages[2])
+  assert.doesNotMatch(JSON.stringify(requests[3]), /第一次|未完成/)
+})
+
+await test('chat 轻量压缩后依旧超限时不发送请求，清空后可继续', async t => {
+  const input = approvals + '长'.repeat(8000) + '\n/clear\n重新开始\n'
+  const { requests, code, output } = await ask(t, input, 'normal', [
+    fiveReads, { text: '已读取' }, { text: '已恢复' },
+  ], '18000')
+  assert.equal(code, 0)
+  assert.match(output, /上下文预算不足/)
+  assert.equal(requests.length, 3)
+  assert.deepEqual(requests[2]?.messages, [{ role: 'user', content: '重新开始' }])
+})
+
+await test('chat 提问打断一批工具时，下轮首次发送的结果仍然受保护', async t => {
+  const { requests } = await chat(t, approvals + '回答\n追问\n', [
+    {
+      text: '请确认', usage: usageFor(60000),
+      calls: [...fiveReads.calls, { id: 'question', name: 'ask_user', input: { question: '继续吗？' } }],
+    },
+    { text: '收到', usage: usageFor(60000) }, { text: '总结' },
+  ])
+  const results = requests[1]?.messages[2]?.content
+  assert.ok(Array.isArray(results))
+  assert.equal(results.length, 6)
+  assert.doesNotMatch(JSON.stringify(results), /已省略/)
+  assert.match(JSON.stringify(requests[2]?.messages[2]), /已省略/)
+  assert.deepEqual(requests[2]?.messages[3], { role: 'assistant', content: '继续吗？' })
+})
+
+await test('同一回合的后续步骤也会压缩，工具调用与最新结果仍然配对', async t => {
+  const { requests } = await chat(t, approvals + 'y\n', [
+    fiveReads, { ...read('note.txt'), usage: usageFor(60000) }, { text: '完成' },
+  ])
+  const messages = requests[2]?.messages
+  assert.ok(messages)
+  assert.deepEqual(messages[1], requests[1]?.messages[1])
+  assert.equal(JSON.stringify(messages[2]).split('已省略').length, 4)
+  assert.partialDeepStrictEqual(messages[4]?.content, [{ tool_use_id: toolId, type: 'tool_result' }])
+  assert.match(JSON.stringify(messages[4]), new RegExp(marker))
+})

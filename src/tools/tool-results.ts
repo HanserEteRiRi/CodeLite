@@ -129,6 +129,7 @@ export function createResultStore(baseDir = tmpdir()) {
 
   const tool = defineTool({
     name: 'read_tool_result',
+    compactable: true,
     description: '通过本次会话的 ref 分页读取工具结果原文。续读时将 nextOffset 作为 offset，null 表示结束。offset 从 0 开始，limit 默认及上限为 2000 个 Unicode 码点。',
     parse(input) {
       if (Object.keys(input).some(key => !['ref', 'offset', 'limit'].includes(key))) return

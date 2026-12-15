@@ -134,6 +134,7 @@ async function search(
 export function createSearchTool(resolveTarget: Awaited<ReturnType<typeof openWorkspace>>): Tool {
   return defineTool({
     name: 'grep_files',
+    compactable: true,
     description: '在工作区文件或目录 path 中搜索 pattern。默认按字面匹配，regex 可启用正则。limit 默认 50 行，上限 200 行。',
     parse: parseSearch,
     async run(input, signal) {

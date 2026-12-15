@@ -56,6 +56,7 @@ export async function createFileTools(root: string): Promise<Tool[]> {
   const resolveTarget = await openWorkspace(root)
   const listFiles = defineTool({
     name: 'list_files',
+    compactable: true,
     description: '列出工作区单层目录。path 默认根目录，offset 从 0 开始，limit 默认及上限为 200 项。',
     parse: input => parsePage(input, 'directory'),
     async run({ path, offset, limit }, signal): Promise<ToolResult> {
@@ -76,6 +77,7 @@ export async function createFileTools(root: string): Promise<Tool[]> {
 
   const readFile = defineTool({
     name: 'read_file',
+    compactable: true,
     description: '按工作区相对路径 path 读取 UTF-8 文本。offset 从 0 开始，limit 默认 8000，最多 20000 个 Unicode 码点。',
     parse: input => parsePage(input, 'file'),
     async run({ path, offset, limit }, signal): Promise<ToolResult> {

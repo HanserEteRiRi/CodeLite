@@ -111,3 +111,9 @@ chat 用 /context 本地查看预算，/clear 同时清空历史和校准点。a
 src/ask.ts 在 ask 和 chat 中为每轮创建独立的结果投影。src/core/result-budget.ts 先限制单项 24000 和同批 60000 个 UTF-8 字节，后续由模型适配器检查整个请求的 Token 预算。回合原始事件保持完整，模型请求与历史归档共用同一预览。src/tools/tool-results.ts 为会话管理临时目录和随机引用，第 9 个工具 read_tool_result 逐次审批，按码点分页并校验 SHA-256。
 
 tests/tool-results.test.ts 与 tests/ask.test.ts 覆盖字节阈值、Unicode、转义、暂存失败、篡改、审批、跨轮复用和断流清理。正常退出和 /clear 都会清理暂存目录，失败回合丢弃新增引用。异常终止可能留下明文临时文件，尚未实现持久会话或历史压缩。使用模拟服务，未调用云端。
+
+## 2026-12-16 · 第 19 步
+
+src/core/tools.ts 收集工具的 compactable 声明，不向服务发送本地策略。src/anthropic.ts 在每步预计输入达到可用预算 50% 时调用 src/microcompact.ts，保留最近 3 条候选、首次发送的结果和所有非成功记录。仅替换配对成功且替换后更短的正文。已暂存的结果保留 ref。历史前缀变化后废弃旧校准并重新估算。
+
+会话保存当前模型消息、已发送消息数和校准点。每轮先在独立视图上试算，仅完成或等待回答时提交。tests/microcompact.test.ts 和 tests/ask.test.ts 验证首次保护、50% 边界、跨批 ID、签名、压缩后分页、断流回退和超限拦截。使用本地模拟服务，未调用云端。普通结果被省略后无法凭占位符恢复原文，尚无会话持久化或自动摘要。
