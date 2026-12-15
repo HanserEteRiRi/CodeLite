@@ -83,3 +83,11 @@ node src/main.ts --help extra
 [执行循环](src/core/agent.ts) 的 `runAgentTurn` 从用户消息开始，每次请求一次模型，按顺序执行同批工具调用，把结果交给模型继续处理。模型或工具提出问题时，循环停下等待用户。返回的完整事件可用 `replayTurn` 回放。
 
 每轮默认最多请求模型 12 次，可通过 `maxSteps` 调整。运行 `node --test tests/agent.test.ts` 离线验证正常答复、追问、失败、取消和步数上限。测试使用预设回复和模拟工具，尚未联网或接入真实工具与 CLI。
+
+## 第 8 步 · 注册工具并向用户提问
+
+[工具注册表](src/core/tools.ts) 用 `Map` 按名称查找工具。每个工具通过 `defineTool` 定义自己的参数规则，只有 `parse` 校验和转换成功后，`run` 才会执行。
+
+用 `createToolRegistry([askUserTool])` 注册 [ask_user](src/tools/ask-user.ts)，把返回的 `executeTool` 传给 `runAgentTurn`。当模型请求 `ask_user` 时，工具只接受一个 `question` 字段。执行循环记录去掉首尾空白的问题，取消同批后续调用，等待用户回答。
+
+运行 `node --test tests/tools.test.ts` 离线验证。工具目录 `catalog` 仅供应用端查看名称和描述，尚未接入真实模型、CLI 或文件操作。

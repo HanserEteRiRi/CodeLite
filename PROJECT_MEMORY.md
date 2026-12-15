@@ -43,3 +43,9 @@ tests/model.test.ts 覆盖进度、批量调用、乱序成功与失败结果、
 src/core/agent.ts 的 runAgentTurn 串行执行注入的工具，自动请求下一步模型回复，返回可回放的完整事件。默认最多请求模型 12 次。工具追问时取消同批剩余调用并等待用户。执行中取消且工具未返回结果时，该调用保留为 unresolved。
 
 tests/agent.test.ts 覆盖批量调用、异常处理、模型和工具追问、步数上限与取消。当前使用离线模拟模型和工具，尚未接入真实工具、网络或 CLI。
+
+## 2026-12-15 · 第 8 步
+
+src/core/tools.ts 的 defineTool 封装参数校验和执行。createToolRegistry 用 Map 按名称查找，返回应用端目录 catalog 和可传给 runAgentTurn 的 executeTool。src/tools/ask-user.ts 的 ask_user 接受唯一字段 question，去掉首尾空白后必须是非空字符串。
+
+tests/tools.test.ts 覆盖注册冲突、参数转换与拒绝、未知工具、异常、取消信号和追问后停止同批调用。尚未接入真实模型、CLI 或文件操作。
