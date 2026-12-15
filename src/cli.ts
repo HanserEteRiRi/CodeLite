@@ -1,20 +1,51 @@
-const helpAliases = ['-h', '--help', 'help']
+import pkg from '../package.json' with { type: 'json' }
 
-type ParseResult = 'help' | 'unknown' | 'too-many'
+interface Command {
+  aliases: string[]
+  description: string
+  run: () => string
+}
+
+export const commands = {
+  help: {
+    aliases: ['-h', '--help', 'help'],
+    description: '显示帮助',
+    run: formatHelp,
+  },
+  version: {
+    aliases: ['-v', '--version', 'version'],
+    description: '显示版本号',
+    run: () => pkg.version,
+  },
+} satisfies Record<string, Command>
+
+type CommandName = keyof typeof commands
+type ParseResult = CommandName | 'unknown' | 'too-many'
+
+const aliases = new Map<string, CommandName>()
+for (const name of Object.keys(commands) as CommandName[]) {
+  for (const alias of commands[name].aliases) {
+    if (aliases.has(alias)) throw new Error(`重复的命令别名 ${alias}`)
+    aliases.set(alias, name)
+  }
+}
 
 export function parseArgs(args: string[]): ParseResult {
   if (args.length === 0) return 'help'
   if (args.length > 1) return 'too-many'
-  if (helpAliases.includes(args[0])) return 'help'
-  return 'unknown'
+  return aliases.get(args[0]) ?? 'unknown'
 }
 
 export function formatHelp(): string {
+  const options = Object.values(commands).map(command =>
+    `  ${command.aliases.join(', ')}    ${command.description}`
+  )
+
   return `CodeLite · 终端编程助手
 
 用法
   node src/main.ts [选项]
 
 选项
-  ${helpAliases.join(', ')}    显示帮助`
+${options.join('\n')}`
 }
