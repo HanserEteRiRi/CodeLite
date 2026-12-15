@@ -86,7 +86,7 @@ async function chatLoop(
   readLine: (prompt: string) => Promise<string | undefined>,
   signal: AbortSignal,
 ) {
-  display('每次请求会携带对话历史。输入预算达到 50% 时，可能省略部分旧工具结果的正文。')
+  display('输入预算达到 50% 时可能省略旧工具正文，达到 70% 时可能裁剪较早的完整回合。')
   display(chatHelp)
   while (!signal.aborted) {
     const line = await readLine('你  > ')
@@ -214,6 +214,9 @@ async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<nu
         },
         onCompact(count, savedBytes) {
           display(`  轻量压缩  本次请求缩短了 ${count} 条旧工具结果，减少 ${savedBytes} 字节。`)
+        },
+        onSnip(count, savedTokens) {
+          display(`  历史裁剪  本次请求省略了 ${count} 条早期消息，预计节省 ${savedTokens} 个 Token。`)
         },
         onEvent(event) {
           const alreadyShown = streaming && event.type === 'assistant.final'

@@ -58,6 +58,7 @@ function message({ text, calls = [], truncated, citation, usage }: Reply, index:
 }
 
 interface RequestBody {
+  system: string
   model: string
   max_tokens: number
   stream: boolean
@@ -429,4 +430,63 @@ await test('同一回合的后续步骤也会压缩，工具调用与最新结�
   assert.equal(JSON.stringify(messages[2]).split('已省略').length, 4)
   assert.partialDeepStrictEqual(messages[4]?.content, [{ tool_use_id: toolId, type: 'tool_result' }])
   assert.match(JSON.stringify(messages[4]), new RegExp(marker))
+})
+
+function longChat(size = 900) {
+  const prompts = ['首轮目标', '旧问一', '旧问二', '旧问三', '四', '五', '六', '七', '八', '九']
+  const replies: Reply[] = prompts.map((prompt, i) => ({
+    text: i >= 1 && i <= 3 ? '答'.repeat(size) : '回复' + prompt,
+  }))
+  return { input: prompts.join('\n') + '\n', replies }
+}
+
+await test('chat 旧用量超限时裁剪完整回合，保护首尾，工具步骤不重复，清空后移除系统提示', async t => {
+  const { input, replies } = longChat()
+  replies[9]!.usage = usageFor(119803)
+  const { requests, output } = await chat(t, input + '当前任务\ny\n追问\n/clear\n重启\n', [
+    ...replies, read('note.txt'), { text: '任务完成' }, { text: '已答复' }, { text: '已重启' },
+  ])
+  const current = requests[10]!
+  assert.equal(current.messages.length, 15)
+  assert.match(current.system, /早期对话已裁剪/)
+  assert.doesNotMatch(JSON.stringify(current.messages), /旧问|已裁剪/)
+  assert.equal(current.messages[0]?.content, '首轮目标')
+  assert.equal(current.messages[2]?.content, '四')
+  assert.equal(current.messages.at(-1)?.content, '当前任务')
+  const next = requests[11]!.messages
+  assert.equal(next.length, 17)
+  assert.deepEqual(next.slice(0, 15), current.messages)
+  assert.match(JSON.stringify(next.at(-1)), new RegExp(marker))
+  assert.deepEqual(requests[12]!.messages.slice(0, 17), next)
+  assert.equal(requests[13]?.system, requests[0]?.system)
+  assert.deepEqual(requests[13]?.messages, [{ role: 'user', content: '重启' }])
+  assert.equal(output.split('历史裁剪').length, 2)
+})
+
+await test('chat 在 70% 边界触发历史裁剪，断流后撤销试算和预算变动', async t => {
+  const { input, replies } = longChat()
+  const extra = Math.ceil(Buffer.byteLength(JSON.stringify([{ role: 'user', content: '甲' }])) / 3)
+  const threshold = Math.ceil(119808 * 0.7) - 5 - extra
+  replies[9]!.usage = usageFor(threshold - 1)
+  const { requests, output } = await chat(t, input + '甲\n乙\n丙\n', [
+    ...replies, { text: '未到阈值', usage: usageFor(threshold) },
+    { text: '中断片段', truncated: true }, { text: '重试完成' },
+  ])
+  assert.match(JSON.stringify(requests[10]?.messages), /旧问一/)
+  assert.doesNotMatch(JSON.stringify(requests[11]?.messages), /旧问一/)
+  assert.deepEqual(requests[11]?.messages.slice(0, -1), requests[12]?.messages.slice(0, -1))
+  assert.equal(requests[12]?.messages.at(-1)?.content, '丙')
+  assert.equal(output.split('历史裁剪').length, 3)
+})
+
+await test('chat 扣除系统提示成本后节省不足 2000 Token 时保留原文', async t => {
+  const { input, replies } = longChat(636)
+  replies[9]!.usage = usageFor(90000)
+  const { requests, output } = await chat(t, input + '再问\n', [...replies, { text: '收到' }])
+  const candidate = requests[10]!.messages.slice(2, 8)
+  const tokens = Math.ceil(Buffer.byteLength(JSON.stringify(candidate)) / 3)
+  assert.ok(tokens >= 2000 && tokens < 2030)
+  assert.equal(candidate[0]?.content, '旧问一')
+  assert.equal(requests[10]?.system, requests[0]?.system)
+  assert.doesNotMatch(output, /历史裁剪/)
 })

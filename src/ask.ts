@@ -74,6 +74,7 @@ interface AskOptions {
   onUsage?: (usage: TokenUsage) => void
   onPreview?: (bytes: number, saved: boolean) => void
   onCompact?: (count: number, savedBytes: number) => void
+  onSnip?: (count: number, savedTokens: number) => void
 }
 
 type ModelConfig = Exclude<ReturnType<typeof modelConfig>, string>
@@ -93,6 +94,7 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
   const session = createAnthropicSession({
     ...config, tools, compactableTools, onText: options.onText, onError: options.onError,
     onCompact: (count, savedBytes) => options.onCompact?.(count, savedBytes),
+    onSnip: (count, savedTokens) => options.onSnip?.(count, savedTokens),
     onBudget: budget => options.onBudget?.(budget),
     onUsage: usage => options.onUsage?.(usage),
   })

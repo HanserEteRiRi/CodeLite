@@ -117,3 +117,9 @@ tests/tool-results.test.ts 与 tests/ask.test.ts 覆盖字节阈值、Unicode、
 src/core/tools.ts 收集工具的 compactable 声明，不向服务发送本地策略。src/anthropic.ts 在每步预计输入达到可用预算 50% 时调用 src/microcompact.ts，保留最近 3 条候选、首次发送的结果和所有非成功记录。仅替换配对成功且替换后更短的正文。已暂存的结果保留 ref。历史前缀变化后废弃旧校准并重新估算。
 
 会话保存当前模型消息、已发送消息数和校准点。每轮先在独立视图上试算，仅完成或等待回答时提交。tests/microcompact.test.ts 和 tests/ask.test.ts 验证首次保护、50% 边界、跨批 ID、签名、压缩后分页、断流回退和超限拦截。使用本地模拟服务，未调用云端。普通结果被省略后无法凭占位符恢复原文，尚无会话持久化或自动摘要。
+
+## 2026-12-16 · 第 20 步
+
+README.md 面向使用者，分步教程和开发检查已移到 docs/development.md。每次提交都要在 docs/changes/ 单独记录。src/snip.ts 选择连续完整旧回合，src/anthropic.ts 在输入占用达到 70% 时尝试裁剪，要求至少 6 条消息且预计净省 2000 Token。裁剪同步调整本轮起点和已发送边界，更新系统提示并废弃旧校准。失败时沿用上次已提交的历史。
+
+tests/snip.test.ts 和 tests/ask.test.ts 使用合成对话及本地服务覆盖候选选择、保护规则、收益门槛、工具续接和断流回退。裁剪依赖结构与错误关键词，无法判断所有早期信息的重要程度。目前没有摘要和跨进程恢复。
