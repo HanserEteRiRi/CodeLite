@@ -3,7 +3,7 @@ import pkg from '../package.json' with { type: 'json' }
 interface Command {
   aliases: string[]
   description: string
-  run: () => string
+  run: () => string | Promise<number>
 }
 
 export const commands = {
@@ -16,6 +16,14 @@ export const commands = {
     aliases: ['-v', '--version', 'version'],
     description: '显示版本号',
     run: () => pkg.version,
+  },
+  demo: {
+    aliases: ['demo', '--demo'],
+    description: '在临时目录体验离线 Agent 和逐次审批',
+    async run() {
+      const { runTerminalDemo } = await import('./terminal.ts')
+      return runTerminalDemo()
+    },
   },
 } satisfies Record<string, Command>
 

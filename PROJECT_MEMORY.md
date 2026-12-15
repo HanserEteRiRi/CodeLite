@@ -81,3 +81,9 @@ src/tools/command.ts 的 createCommandTool 创建前台执行工具 run_command�
 tests/command.test.ts 使用临时工作区和 Node 子进程覆盖逐次审批、参数传递、非零退出、输出合计 64 KiB 上限、超时、取消和越界目录。普通 Windows 环境另验证超时和取消后，测试启动的父子进程均已退出。受限沙箱若拒绝 taskkill，无法确认进程树清理时会返回 failed。
 
 src/core/approval.ts 的 createApprovalSession 统一管理回合内的编辑与命令审批，工具从第三个参数获取 applyEdit 和 approveCommand。src/tools/executable.ts 替代 ripgrep.ts，复用可执行文件路径解析。当前未接入交互式 CLI 或后台任务管理。
+
+## 2026-12-15 · 第 14 步
+
+运行 npm ci 后用 `node src/main.ts demo` 或 `--demo` 启动固定离线场景。预设模型通过真实工具在临时工作区读取和修改 hello.mjs，编辑和运行分别审批。无需 API 密钥，结束后清理工作区。
+
+src/core/agent.ts 通过 onEvent 传出事件副本，src/demo.ts 根据工具结果决定下一步，src/terminal.ts 负责终端显示、逐行审批和取消。tests/demo.test.ts 从独立目录启动 CLI，覆盖帮助、批准、拒绝、缺失和无效输入、工具顺序、脚本输出、临时目录清理和当前目录同名文件保护。另在 Windows 交互终端验证 Ctrl+C 退出码为 130 且已清理临时目录。

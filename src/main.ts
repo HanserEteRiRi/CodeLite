@@ -7,5 +7,13 @@ if (result === 'unknown' || result === 'too-many') {
   console.error(`${reason}，请运行 node src/main.ts --help 查看用法。`)
   process.exitCode = 1
 } else {
-  console.log(commands[result].run())
+  try {
+    const output = await commands[result].run()
+    if (typeof output === 'number') process.exitCode = output
+    else console.log(output)
+  } catch (error) {
+    const missing = error instanceof Error && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND'
+    console.error(missing ? '缺少运行依赖，请在项目目录运行 npm ci。' : '命令执行失败，请检查运行环境。')
+    process.exitCode = 1
+  }
 }

@@ -1,10 +1,21 @@
 # CodeLite
 
-CodeLite 是一个逐步重建的终端编程助手。当前支持查看帮助、查询版本和报告参数错误。
+CodeLite 是一个逐步重建的终端编程助手。你可以在离线演示中查看模型请求、审批文件修改并运行修改后的脚本。演示使用预设模型和真实工具，无需 API 密钥。
+
+## 快速体验
+
+在项目根目录安装依赖并启动演示。推荐 Node.js 26 LTS，兼容 Node.js 24。
+
+```powershell
+npm ci
+node src/main.ts demo
+```
+
+`--demo` 也能启动演示。先查看 `hello.mjs` 的修改预览，输入 `y` 同意编辑，再输入 `y` 允许运行 `node hello.mjs`。终端会显示脚本输出「你好，CodeLite！」和验证结果。演示只运行这个固定场景，结束后会清理临时工作区，当前目录的同名文件保持不变。
 
 ## 开发与验证
 
-推荐 Node.js 26 LTS，兼容 Node.js 24。CLI 本身无需安装依赖。完整开发检查需要用 npm 安装锁文件中的依赖，并在 PATH 中提供 ripgrep。Windows 可用 `winget install --exact --id BurntSushi.ripgrep.MSVC --scope user` 安装，重新打开终端后验证。
+完整开发检查还需要在 PATH 中提供 ripgrep。Windows 可用 `winget install --exact --id BurntSushi.ripgrep.MSVC --scope user` 安装，重新打开终端后验证。
 
 ```powershell
 rg --version
@@ -22,7 +33,7 @@ npm run check
 
 ## 第 1 步 · 从终端启动程序
 
-在项目根目录运行以下命令，无需安装依赖。
+在项目根目录运行以下命令。
 
 ```powershell
 node src/main.ts --help
@@ -67,7 +78,7 @@ node src/main.ts --help extra
 
 ## 第 5 步 · 回放一轮对话
 
-[回合模块](src/core/turn.ts) 的 `replayTurn` 按顺序读取内存中的事件，还原用户消息、助手进度、工具调用和回合状态。回放不会重新执行工具，尚未接入命令行或磁盘存储。
+[回合模块](src/core/turn.ts) 的 `replayTurn` 按顺序读取内存中的事件，还原用户消息、助手进度、工具调用和回合状态。回放不会重新执行工具。
 
 每次工具调用都有独立 ID。同一个工具连续读取两个文件，即使第二个先返回，也能分清哪个读取失败。中断时缺少结果的调用保留为 `unresolved`。助手可以在报告工具失败后结束回合，回合完成并不代表所有工具都成功。
 
@@ -83,7 +94,7 @@ node src/main.ts --help extra
 
 [执行循环](src/core/agent.ts) 的 `runAgentTurn` 从用户消息开始，每次请求一次模型，按顺序执行同批工具调用，把结果交给模型继续处理。模型或工具提出问题时，循环停下等待用户。返回的完整事件可用 `replayTurn` 回放。
 
-每轮默认最多请求模型 12 次，可通过 `maxSteps` 调整。运行 `node --test tests/agent.test.ts` 离线验证正常答复、追问、失败、取消和步数上限。测试使用预设回复和模拟工具，尚未联网或接入真实工具与 CLI。
+每轮默认最多请求模型 12 次，可通过 `maxSteps` 调整。运行 `node --test tests/agent.test.ts`，用预设回复和模拟工具离线验证正常答复、追问、失败、取消和步数上限。
 
 ## 第 8 步 · 注册工具并向用户提问
 
@@ -95,7 +106,7 @@ node src/main.ts --help extra
 
 ## 第 9 步 · 浏览目录与分段读取文件
 
-用 `createToolRegistry(await createFileTools(root))` 将两个[只读工具](src/tools/files.ts)绑定到指定目录。把注册表的 `executeTool` 传给 `runAgentTurn`，执行循环就能把读取结果交回模型。
+用 `createToolRegistry(await createFileTools(root))` 将[文件工具](src/tools/files.ts)绑定到指定目录。把注册表的 `executeTool` 传给 `runAgentTurn`，执行循环就能把读取结果交回模型。
 
 | 工具 | 输入 | 返回内容 |
 |---|---|---|
@@ -106,7 +117,7 @@ node src/main.ts --help extra
 
 [工作区模块](src/tools/workspace.ts) 拒绝绝对路径、含 `..` 的路径段和越界链接。目录按页返回前会先列举并排序全部直接子项。文件按块解码，每次从头跳过指定数量的码点，读到下一页的首个码点即可停止。偏移越大，需要扫描的前缀越长。
 
-运行 `node --test tests/files.test.ts`，用临时目录、真实文件和模拟模型验证读操作。当前未接入真实模型或交互式 CLI。
+运行 `node --test tests/files.test.ts`，用临时目录、真实文件和模拟模型验证读操作。
 
 ## 第 10 步 · 在工作区搜索文本
 
@@ -116,7 +127,7 @@ node src/main.ts --help extra
 
 搜索限时 15 秒。没有命中时返回成功和空数组，正则表达式无效、找不到 `rg` 或搜索进程失败时返回错误。
 
-运行 `node --test tests/search.test.ts` 验证搜索和模拟模型接收结果的流程。当前尚未接入交互式 CLI。
+运行 `node --test tests/search.test.ts` 验证搜索和模拟模型接收结果的流程。
 
 ## 第 11 步 · 编辑前审批
 
@@ -140,7 +151,7 @@ node src/main.ts --help extra
 
 写入路径的各级目录和文件都不能是符号链接。获准后工具先写同目录临时文件，重新核对原文，再重命名替换已有文件。新建文件使用硬链接，目标已存在或文件系统不支持硬链接时会失败。此流程不会锁定文件，最后一次检查与替换之间仍有短暂的并发修改窗口。
 
-运行 `node --test tests/edits.test.ts`，通过模拟模型在独立临时目录验证真实文件修改。当前尚未接入交互式 CLI，审批记录不持久化。
+运行 `node --test tests/edits.test.ts`，通过模拟模型在独立临时目录验证真实文件修改。审批记录不持久化。
 
 ## 第 13 步 · 逐次审批前台命令
 
@@ -155,3 +166,9 @@ node src/main.ts --help extra
 **请勿批准不可信的命令。** `cwd` 默认是工作区根目录，只限定程序的启动位置，不提供系统隔离。获准的程序可以在当前进程权限范围内访问工作区外的文件和环境变量。
 
 工具只支持前台运行。超时默认 30 秒，最长 120 秒。结果包含结束原因、退出码、标准输出和错误输出，两路输出合计最多 64 KiB。运行 `node --test tests/command.test.ts` 可用临时工作区验证执行流程。
+
+## 第 14 步 · 在终端体验一轮离线对话
+
+`demo` 在临时工作区依次调用 `list_files`、`read_file` 和 `edit_file`，让你预览把「Hello」改成「你好，CodeLite！」的差异。输入 `n` 拒绝编辑，助手会重新读取文件确认保留原文。批准编辑后仍可拒绝 `run_command`，跳过脚本运行。输入无效或输入流结束时默认拒绝。
+
+运行 `node --test tests/demo.test.ts` 验证帮助菜单、各审批分支和工作区清理。批准或拒绝都属于正常结束，退出码为 0。按 Ctrl+C 中断时退出码为 130。

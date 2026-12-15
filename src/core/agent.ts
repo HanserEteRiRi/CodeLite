@@ -15,6 +15,7 @@ export interface AgentOptions {
   executeTool: ToolExecutor
   reviewEdit?: ReviewEdit
   reviewCommand?: ReviewCommand
+  onEvent?: (event: TurnEvent) => void
   maxSteps?: number
   signal?: AbortSignal
 }
@@ -38,11 +39,18 @@ async function runLoop(
   if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) {
     throw new RangeError('maxSteps 必须是正安全整数')
   }
-  const events: TurnEvent[] = [{ turnId, type: 'user.message', text: userMessage }]
+  const events: TurnEvent[] = []
+  function record(event: TurnEvent) {
+    events.push(event)
+    // 终端只接收副本，避免显示逻辑改写回合历史。
+    options.onEvent?.(structuredClone(event))
+  }
+
+  record({ turnId, type: 'user.message', text: userMessage })
   replayTurn(events)
 
   function stop(reason: string): TurnEvent[] {
-    events.push(signal?.aborted
+    record(signal?.aborted
       ? { turnId, type: 'turn.stopped', status: 'cancelled', reason: '回合已取消' }
       : { turnId, type: 'turn.stopped', status: 'failed', reason })
     return events
@@ -56,7 +64,7 @@ async function runLoop(
     } catch {
       return stop('模型请求失败')
     }
-    events.push(...next)
+    for (const event of next) record(event)
 
     let question: string | undefined
     for (const event of next) {
@@ -83,12 +91,12 @@ async function runLoop(
           result = { status: 'error', output: '工具执行失败' }
         }
       }
-      events.push({ turnId, type: 'tool.result', callId, status: result.status, output: result.output })
+      record({ turnId, type: 'tool.result', callId, status: result.status, output: result.output })
     }
     if (signal?.aborted) break
     if (question !== undefined) {
       if (!question.trim()) return stop('工具返回的问题为空')
-      events.push({ turnId, type: 'assistant.question', text: question })
+      record({ turnId, type: 'assistant.question', text: question })
       return events
     }
   }
