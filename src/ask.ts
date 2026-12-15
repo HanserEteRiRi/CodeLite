@@ -1,0 +1,94 @@
+import { randomUUID } from 'node:crypto'
+import type Anthropic from '@anthropic-ai/sdk'
+import { runAgentTurn } from './core/agent.ts'
+import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
+import { createToolRegistry } from './core/tools.ts'
+import { replayTurn, type ToolCall, type TurnEvent } from './core/turn.ts'
+import { askUserTool } from './tools/ask-user.ts'
+import { createCommandTool } from './tools/command.ts'
+import { createFileTools } from './tools/files.ts'
+
+export function modelConfig(env: NodeJS.ProcessEnv) {
+  const model = env.ANTHROPIC_MODEL?.trim()
+  const apiKey = env.ANTHROPIC_API_KEY?.trim()
+  const authToken = env.ANTHROPIC_AUTH_TOKEN?.trim()
+  const credential = authToken || apiKey
+  if (!model || !credential) {
+    return '请设置 ANTHROPIC_MODEL 和 ANTHROPIC_API_KEY（或 ANTHROPIC_AUTH_TOKEN）。离线体验请运行 node src/main.ts demo。'
+  }
+  const raw = env.ANTHROPIC_BASE_URL?.trim() || 'https://api.anthropic.com'
+  const url = URL.parse(raw)
+  const local = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if (!url || url.username || url.password || url.search || url.hash ||
+      !(url.protocol === 'https:' || (local && url.protocol === 'http:'))) {
+    return 'ANTHROPIC_BASE_URL 需要 HTTPS 服务地址，只有本机回环地址可使用 HTTP。'
+  }
+  const baseURL = url.href.replace(/\/+$/, '').replace(/\/v1$/, '')
+  return authToken ? { model, baseURL, authToken } : { model, baseURL, apiKey: credential }
+}
+
+// 协议声明只用于指导模型组织参数，执行前仍由每个工具自身校验。
+const string = { type: 'string' }
+const nonempty = { type: 'string', minLength: 1 }
+const integer = (minimum: number, maximum?: number) => ({ type: 'integer', minimum, maximum })
+const schema = (properties: Record<string, unknown>, required: string[] = []): Anthropic.Tool['input_schema'] =>
+  ({ type: 'object', properties, required, additionalProperties: false })
+const page = { path: nonempty, offset: integer(0) }
+const replacement = { search: nonempty, replace: string, replaceAll: { type: 'boolean' } }
+const schemas: Record<string, Anthropic.Tool['input_schema']> = {
+  ask_user: schema({ question: nonempty }, ['question']),
+  list_files: schema({ ...page, limit: integer(1, 200) }),
+  read_file: schema({ ...page, limit: integer(1, 20000) }, ['path']),
+  grep_files: schema({
+    path: nonempty, pattern: nonempty, regex: { type: 'boolean' }, limit: integer(1, 200),
+  }, ['pattern']),
+  write_file: schema({ path: nonempty, content: string }, ['path', 'content']),
+  edit_file: schema({ path: nonempty, ...replacement }, ['path', 'search', 'replace']),
+  patch_file: schema({
+    path: nonempty,
+    replacements: { type: 'array', minItems: 1, items: schema(replacement, ['search', 'replace']) },
+  }, ['path', 'replacements']),
+  run_command: schema({
+    command: nonempty, args: { type: 'array', items: string }, cwd: nonempty, timeoutMs: integer(1, 120000),
+  }, ['command']),
+}
+
+interface AskOptions {
+  signal: AbortSignal
+  reviewEdit: ReviewEdit
+  reviewCommand: ReviewCommand
+  confirmRead: (call: ToolCall) => Promise<boolean>
+  onEvent: (event: TurnEvent) => void
+  onText: (chunk: string) => void
+  onError: (message: string) => void
+}
+
+export async function runAsk(
+  prompt: string,
+  config: Exclude<ReturnType<typeof modelConfig>, string>,
+  options: AskOptions,
+) {
+  const root = process.cwd()
+  const { catalog, executeTool } = createToolRegistry([
+    askUserTool, ...await createFileTools(root), await createCommandTool(root),
+  ])
+  const tools = catalog.map(tool => {
+    const input_schema = schemas[tool.name]
+    if (!input_schema) throw new Error('工具缺少参数声明')
+    return { ...tool, input_schema }
+  })
+  const { createAnthropicModel } = await import('./anthropic.ts')
+  const model = createAnthropicModel({ ...config, tools, onText: options.onText, onError: options.onError })
+  const events = await runAgentTurn({
+    turnId: randomUUID(), userMessage: prompt, model,
+    signal: options.signal, onEvent: options.onEvent,
+    reviewEdit: options.reviewEdit, reviewCommand: options.reviewCommand,
+    async executeTool(call, signal, permissions) {
+      if (['list_files', 'read_file', 'grep_files'].includes(call.name) && !await options.confirmRead(call)) {
+        return { status: 'denied', output: '用户未授权读取并回传结果' }
+      }
+      return executeTool(call, signal, permissions)
+    },
+  })
+  return replayTurn(events)
+}

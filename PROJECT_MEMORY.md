@@ -87,3 +87,9 @@ src/core/approval.ts 的 createApprovalSession 统一管理回合内的编辑与
 运行 npm ci 后用 `node src/main.ts demo` 或 `--demo` 启动固定离线场景。预设模型通过真实工具在临时工作区读取和修改 hello.mjs，编辑和运行分别审批。无需 API 密钥，结束后清理工作区。
 
 src/core/agent.ts 通过 onEvent 传出事件副本，src/demo.ts 根据工具结果决定下一步，src/terminal.ts 负责终端显示、逐行审批和取消。tests/demo.test.ts 从独立目录启动 CLI，覆盖帮助、批准、拒绝、缺失和无效输入、工具顺序、脚本输出、临时目录清理和当前目录同名文件保护。另在 Windows 交互终端验证 Ctrl+C 退出码为 130 且已清理临时目录。
+
+## 2026-12-15 · 第 15 步
+
+`node src/main.ts ask "问题"` 在当前工作区执行单回合。src/ask.ts 读取 ANTHROPIC_MODEL 和 ANTHROPIC_API_KEY 或 ANTHROPIC_AUTH_TOKEN，支持自定义 ANTHROPIC_BASE_URL。src/anthropic.ts 使用 @anthropic-ai/sdk 1.21.0 接收流式文本和整批工具调用。发给模型的参数规范位于 src/ask.ts，新增工具时需同时更新声明与本地校验。读取和搜索回传前单独询问，编辑和命令沿用审批机制。命令子进程排除两种模型凭据。
+
+依赖变更后已执行 npm ci。tests/ask.test.ts 使用回环 HTTP 服务模拟 Messages 接口，验证批准和拒绝读取、截断流、401 脱敏及缺失配置。未使用真实凭据，云端模型与计费未实测。demo 保持独立，尚未实现持续多轮会话。

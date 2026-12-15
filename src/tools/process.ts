@@ -60,9 +60,13 @@ export async function runProcess(command: CommandSpec, signal?: AbortSignal): Pr
   if (signal?.aborted) return result('cancelled')
   const { executable, args, cwd, timeoutMs } = command
   let child: ChildProcessByStdio<null, Readable, Readable>
+  // 在本机执行项目脚本时，不把模型认证凭据传给子进程。
+  const env = Object.fromEntries(Object.entries(process.env).filter(
+    ([name]) => !/^ANTHROPIC_(API_KEY|AUTH_TOKEN)$/i.test(name),
+  ))
   try {
     child = spawn(executable, args, {
-      cwd, shell: false, windowsHide: true, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd, env, shell: false, windowsHide: true, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'],
     })
   } catch {
     return result('failed')

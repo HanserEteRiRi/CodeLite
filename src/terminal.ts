@@ -1,14 +1,20 @@
 import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
+import { modelConfig, runAsk } from './ask.ts'
+import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
 import type { TurnEvent } from './core/turn.ts'
 import { runDemo } from './demo.ts'
 
-function display(text: string) {
+function plainText(text: string) {
   const plain = stripVTControlCharacters(text).replaceAll('\r\n', '\n')
-  console.log(plain.replace(/[^\P{Cc}\n\t]/gu, '�'))
+  return plain.replace(/[^\P{Cc}\n\t]/gu, '�')
 }
 
-// 只展开演示用到的工具结果，回合历史继续保留完整原始输出。
+function display(text: string) {
+  console.log(plainText(text))
+}
+
+// 终端展示摘要，回合历史保留原始输出。
 function summarize(name: string | undefined, output: string): string {
   if (name === 'list_files') {
     const page = JSON.parse(output) as { entries: { name: string }[] }
@@ -41,7 +47,8 @@ function createRenderer() {
         const text = event.status === 'success'
           ? summarize(tools.get(event.callId), event.output)
           : event.output
-        return display(`  ${status[event.status]}  ${text}`)
+        const preview = text.length > 1600 ? text.slice(0, 1600).toWellFormed() + '…' : text
+        return display(`  ${status[event.status]}  ${preview}`)
       }
       case 'assistant.final':
       case 'assistant.question':
@@ -52,7 +59,20 @@ function createRenderer() {
   }
 }
 
-export async function runTerminalDemo(): Promise<number> {
+export function runTerminalDemo() {
+  return runTerminal()
+}
+
+export function runTerminalAsk(prompt: string) {
+  return runTerminal(prompt)
+}
+
+async function runTerminal(prompt?: string): Promise<number> {
+  const config = prompt === undefined ? undefined : modelConfig(process.env)
+  if (typeof config === 'string') {
+    console.error(config)
+    return 1
+  }
   const controller = new AbortController()
   const { signal } = controller
   const cancel = () => controller.abort()
@@ -69,22 +89,52 @@ export async function runTerminalDemo(): Promise<number> {
     return /^(y|yes)$/i.test(answer.value.trim()) ? 'once' : 'deny'
   }
 
+  const reviewEdit: ReviewEdit = async request => {
+    display(`  修改预览  ${request.target}\n${request.diff.trimEnd()}`)
+    return { requestId: request.requestId, decision: await confirm('允许本次修改吗？') }
+  }
+  const reviewCommand: ReviewCommand = async request => {
+    display(`  程序  ${request.executable}\n  参数  ${JSON.stringify(request.args)}`)
+    display(`  目录  ${request.cwd}\n  超时  ${request.timeoutMs / 1000} 秒`)
+    const question = config ? '允许运行并将输出发送给模型吗？' : '允许运行一次吗？'
+    return { requestId: request.requestId, decision: await confirm(question) }
+  }
+  const render = createRenderer()
+  const shared = { signal, reviewEdit, reviewCommand }
   try {
+    if (config && prompt !== undefined) {
+      display(`CodeLite · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
+      let streaming = false
+      const turn = await runAsk(prompt, config, {
+        ...shared,
+        async confirmRead(call) {
+          const action = plainText(`${call.name} ${JSON.stringify(call.input)}`)
+          return await confirm(`允许 ${action} 并将结果发送给模型吗？`) === 'once'
+        },
+        onText(chunk) {
+          if (!streaming) process.stdout.write('  助手  ')
+          streaming = true
+          process.stdout.write(plainText(chunk))
+        },
+        onError: message => console.error('\n' + message),
+        onEvent(event) {
+          if (streaming) {
+            console.log()
+            streaming = false
+            if (event.type === 'assistant.final') return
+          }
+          render(event)
+        },
+      })
+      if (turn.status === 'cancelled') return 130
+      return turn.status === 'completed' || turn.status === 'waiting' ? 0 : 1
+    }
     display('CodeLite · 离线演示\n使用预设模型和真实工具。按 y 批准，回车拒绝，Ctrl+C 退出。')
     const turn = await runDemo({
-      signal,
+      ...shared,
       onWorkspace: root => display(`临时工作区 ${root}\n`),
       onRequest: step => display(`\n模型请求 ${step}`),
-      onEvent: createRenderer(),
-      async reviewEdit(request) {
-        display(`  修改预览\n${request.diff.trimEnd()}`)
-        return { requestId: request.requestId, decision: await confirm('允许本次修改吗？') }
-      },
-      async reviewCommand(request) {
-        display(`  程序  ${request.executable}\n  参数  ${JSON.stringify(request.args)}`)
-        display(`  目录  ${request.cwd}\n  超时  ${request.timeoutMs / 1000} 秒`)
-        return { requestId: request.requestId, decision: await confirm('允许运行一次吗？') }
-      },
+      onEvent: render,
     })
     display('\n临时工作区已清理。')
     if (turn.status === 'cancelled') return 130

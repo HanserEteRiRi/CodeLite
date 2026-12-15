@@ -3,7 +3,7 @@ import pkg from '../package.json' with { type: 'json' }
 interface Command {
   aliases: string[]
   description: string
-  run: () => string | Promise<number>
+  run: (argument?: string) => string | Promise<number>
 }
 
 export const commands = {
@@ -25,10 +25,18 @@ export const commands = {
       return runTerminalDemo()
     },
   },
+  ask: {
+    aliases: ['ask'],
+    description: '向配置的 Anthropic 模型发送一轮任务',
+    async run(prompt = '') {
+      const { runTerminalAsk } = await import('./terminal.ts')
+      return runTerminalAsk(prompt)
+    },
+  },
 } satisfies Record<string, Command>
 
 type CommandName = keyof typeof commands
-type ParseResult = CommandName | 'unknown' | 'too-many'
+type ParseResult = CommandName | 'unknown' | 'too-many' | 'missing-prompt'
 
 const aliases = new Map<string, CommandName>()
 for (const name of Object.keys(commands) as CommandName[]) {
@@ -39,9 +47,13 @@ for (const name of Object.keys(commands) as CommandName[]) {
 }
 
 export function parseArgs(args: string[]): ParseResult {
-  if (args.length > 1) return 'too-many'
   const [arg] = args
   if (arg === undefined) return 'help'
+  if (aliases.get(arg) === 'ask') {
+    if (args.length > 2) return 'too-many'
+    return args[1]?.trim() ? 'ask' : 'missing-prompt'
+  }
+  if (args.length > 1) return 'too-many'
   return aliases.get(arg) ?? 'unknown'
 }
 
@@ -54,6 +66,7 @@ export function formatHelp(): string {
 
 用法
   node src/main.ts [选项]
+  node src/main.ts ask "你的问题"
 
 选项
 ${options.join('\n')}`

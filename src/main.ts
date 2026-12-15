@@ -1,14 +1,18 @@
 import { commands, parseArgs } from './cli.ts'
 
-const result = parseArgs(process.argv.slice(2))
+const args = process.argv.slice(2)
+const result = parseArgs(args)
 
-if (result === 'unknown' || result === 'too-many') {
+if (result === 'missing-prompt') {
+  console.error('请提供任务，例如 node src/main.ts ask "解释这个项目的入口"。')
+  process.exitCode = 1
+} else if (result === 'unknown' || result === 'too-many') {
   const reason = result === 'too-many' ? '参数过多' : '无法识别参数'
   console.error(`${reason}，请运行 node src/main.ts --help 查看用法。`)
   process.exitCode = 1
 } else {
   try {
-    const output = await commands[result].run()
+    const output = await commands[result].run(args[1])
     if (typeof output === 'number') process.exitCode = output
     else console.log(output)
   } catch (error) {

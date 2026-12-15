@@ -1,6 +1,6 @@
 # CodeLite
 
-CodeLite 是一个逐步重建的终端编程助手。你可以在离线演示中查看模型请求、审批文件修改并运行修改后的脚本。演示使用预设模型和真实工具，无需 API 密钥。
+CodeLite 是一个逐步重建的终端编程助手。用 `demo` 离线体验预设任务，或用 `ask` 把一轮真实任务交给 Anthropic 模型。
 
 ## 快速体验
 
@@ -12,6 +12,20 @@ node src/main.ts demo
 ```
 
 `--demo` 也能启动演示。先查看 `hello.mjs` 的修改预览，输入 `y` 同意编辑，再输入 `y` 允许运行 `node hello.mjs`。终端会显示脚本输出「你好，CodeLite！」和验证结果。演示只运行这个固定场景，结束后会清理临时工作区，当前目录的同名文件保持不变。
+
+## 向模型提问
+
+在项目根目录完成 `npm ci` 后，使用 PowerShell 7 设置当前会话的模型 ID 和密钥。请使用你的账号可用的模型 ID。密钥输入时会被遮挡，无需写入仓库。
+
+```powershell
+$env:ANTHROPIC_MODEL = Read-Host "模型 ID"
+$env:ANTHROPIC_API_KEY = Read-Host "Anthropic API Key" -MaskInput
+node src/main.ts ask "请读取 src/main.ts 并解释入口流程"
+```
+
+默认服务是 `https://api.anthropic.com`。也可设置 `ANTHROPIC_BASE_URL` 指向受信任、支持 Messages 流式协议的服务，仅回环地址允许 HTTP。使用 Bearer 认证时可设置 `ANTHROPIC_AUTH_TOKEN`，若两种凭据同时存在则优先使用该令牌。
+
+**发送前请确认服务地址和当前目录。** 问题会发给配置的模型服务，可能产生 API 费用。读取、搜索和列目录会询问是否允许回传结果。编辑和运行命令分别审批。获准的命令可以访问当前用户权限下的资源，程序输出会回传给模型。只在信任操作时输入 `y`，回车拒绝，Ctrl+C 取消。
 
 ## 开发与验证
 
@@ -172,3 +186,11 @@ node src/main.ts --help extra
 `demo` 在临时工作区依次调用 `list_files`、`read_file` 和 `edit_file`，让你预览把「Hello」改成「你好，CodeLite！」的差异。输入 `n` 拒绝编辑，助手会重新读取文件确认保留原文。批准编辑后仍可拒绝 `run_command`，跳过脚本运行。输入无效或输入流结束时默认拒绝。
 
 运行 `node --test tests/demo.test.ts` 验证帮助菜单、各审批分支和工作区清理。批准或拒绝都属于正常结束，退出码为 0。按 Ctrl+C 中断时退出码为 130。
+
+## 第 15 步 · 流式模型请求与工具往返
+
+[在线入口](src/ask.ts) 把当前目录作为工作区，将 8 个工具的名称、描述和参数规范交给[模型适配器](src/anthropic.ts)。适配器通过官方 SDK 接收 [Messages 流式事件](https://platform.claude.com/docs/en/build-with-claude/streaming)。文本随到随显示，工具输入要等消息完整结束并通过校验后才可执行。
+
+同一批工具的结果通过调用 ID 与请求一一对应，拒绝或失败会标记为错误。每次 `ask` 独立运行一轮，最多请求模型 12 次，单次超时 120 秒，不自动重试。助手提出追问时本轮结束，尚未跨轮保存上下文。
+
+`node --test tests/ask.test.ts` 通过本地 HTTP 服务和测试凭据检查流式回复、工具回传、拒绝、断流和认证错误，不需要云端账号。

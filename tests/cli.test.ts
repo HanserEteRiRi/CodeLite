@@ -14,6 +14,10 @@ await test('参数解析可以直接传入数组，无需启动终端进程', ()
   assert.equal(parseArgs(['--version']), 'version')
   assert.equal(parseArgs(['--oops']), 'unknown')
   assert.equal(parseArgs(['--help', 'extra']), 'too-many')
+  assert.equal(parseArgs(['ask', '解释项目结构']), 'ask')
+  assert.equal(parseArgs(['ask']), 'missing-prompt')
+  assert.equal(parseArgs(['ask', '  ']), 'missing-prompt')
+  assert.equal(parseArgs(['ask', 'a', 'b']), 'too-many')
 })
 
 function runCli(...args: string[]) {
