@@ -4,9 +4,10 @@ CodeLite 是一个逐步重建的终端编程助手。当前支持查看帮助�
 
 ## 开发与验证
 
-推荐 Node.js 26 LTS，兼容 Node.js 24。CLI 本身无需安装依赖。完整开发检查需要先用 npm 安装锁文件中的依赖。
+推荐 Node.js 26 LTS，兼容 Node.js 24。CLI 本身无需安装依赖。完整开发检查需要用 npm 安装锁文件中的依赖，并在 PATH 中提供 ripgrep。Windows 可用 `winget install --exact --id BurntSushi.ripgrep.MSVC --scope user` 安装，重新打开终端后验证。
 
 ```powershell
+rg --version
 npm ci
 npm run check
 ```
@@ -106,3 +107,13 @@ node src/main.ts --help extra
 [工作区模块](src/tools/workspace.ts) 拒绝绝对路径、含 `..` 的路径段和越界链接。目录按页返回前会先列举并排序全部直接子项。文件按块解码，每次从头跳过指定数量的码点，读到下一页的首个码点即可停止。偏移越大，需要扫描的前缀越长。
 
 运行 `node --test tests/files.test.ts`，用临时目录、真实文件和模拟模型验证读操作。当前未接入真实模型或交互式 CLI。
+
+## 第 10 步 · 在工作区搜索文本
+
+`grep_files` 直接启动 ripgrep，不经过 shell。运行搜索或完整测试前，请确保 PATH 中有 `rg`，可用 `rg --version` 检查。默认从工作区根目录递归搜索，跳过隐藏项和 `node_modules` 目录，不跟随链接。用 `path` 可限定相对目录或单个文件。
+
+搜索 `{"pattern":"甲.乙"}` 时，点号按原文匹配。加上 `"regex":true` 后也能匹配「甲和乙」。结果按行返回工作区相对路径、从 1 开始的行号和文本。同一行多次命中只计一次。`limit` 默认 50，最多 200。长行只展示首个命中附近的片段。命中行数或文本被截断时，`truncated` 为 `true`。
+
+搜索限时 15 秒。没有命中时返回成功和空数组，正则表达式无效、找不到 `rg` 或搜索进程失败时返回错误。
+
+运行 `node --test tests/search.test.ts` 验证搜索和模拟模型接收结果的流程。当前尚未接入交互式 CLI。

@@ -55,3 +55,9 @@ tests/tools.test.ts 覆盖注册冲突、参数转换与拒绝、未知工具、
 src/tools/workspace.ts 固定工作区根目录，检查输入路径和链接解析后的目标。src/tools/files.ts 的 createFileTools(root) 生成 list_files 和 read_file，调用方用 createToolRegistry 注册。分页从 0 开始，nextOffset 为 null 表示末页。目录按名称排序，每页最多 200 项。UTF-8 文本按 Unicode 码点分页，每次从头分块读取，默认 8000、最多 20000 个码点。
 
 tests/files.test.ts 使用临时项目覆盖目录分页、跨块解码、参数和文件错误、越界链接、模拟模型读取真实文件。另在当前仓库分 5 页读取 src/tools/ask-user.ts，拼接内容与原文件一致。尚未接入真实模型或交互式 CLI，没有写入工具。
+
+## 2026-12-15 · 第 10 步
+
+createFileTools 增加 grep_files。通过 PATH 中的 rg 直接搜索工作区，不经过 shell。默认按字面量搜索，regex 可开启正则。遍历时跳过隐藏项和 node_modules，不跟随链接。按匹配行返回路径、行号和文本，默认 50 行，最多 200 行。
+
+tests/search.test.ts 使用临时项目覆盖搜索范围、长行命中、截断、参数错误、越界、预取消和模拟模型接收搜索结果。Node.js 24 与 ripgrep 15.2 下 7 项搜索测试通过。在当前项目的 src 目录搜索 runAgentTurn，定位到 src/core/agent.ts 第 19 行。Windows 用户环境另用 winget 安装了 ripgrep 16。尚未接入交互式 CLI。

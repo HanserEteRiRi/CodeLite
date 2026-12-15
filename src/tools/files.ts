@@ -2,6 +2,7 @@ import type { Dirent } from 'node:fs'
 import { open, readdir } from 'node:fs/promises'
 import { defineTool, type Tool } from '../core/tools.ts'
 import type { ToolCall, ToolResult } from '../core/turn.ts'
+import { createSearchTool } from './search.ts'
 import { openWorkspace } from './workspace.ts'
 
 function parsePage(input: ToolCall['input'], kind: 'file' | 'directory') {
@@ -89,5 +90,5 @@ export async function createFileTools(root: string): Promise<Tool[]> {
     },
   })
 
-  return [listFiles, readFile]
+  return [listFiles, readFile, createSearchTool(resolveTarget)]
 }

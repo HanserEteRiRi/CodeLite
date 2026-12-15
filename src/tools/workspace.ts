@@ -21,7 +21,7 @@ export async function openWorkspace(root: string) {
 
   return async function resolveTarget(
     path: string,
-    kind: 'file' | 'directory',
+    kind: 'file' | 'directory' | 'search',
     signal?: AbortSignal,
   ): Promise<string | ToolResult> {
     signal?.throwIfAborted()
@@ -38,6 +38,10 @@ export async function openWorkspace(root: string) {
       if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) return denied
       const info = await stat(target)
       signal?.throwIfAborted()
+      if (kind === 'search') {
+        if (info.isFile() || info.isDirectory()) return target
+        return { status: 'error', output: '只能搜索普通文件或目录' }
+      }
       if (kind === 'file' ? info.isFile() : info.isDirectory()) return target
       return { status: 'error', output: kind === 'file' ? '目标不是普通文件' : '目标不是目录' }
     } catch {
