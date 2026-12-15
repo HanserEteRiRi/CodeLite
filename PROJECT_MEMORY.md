@@ -49,3 +49,9 @@ tests/agent.test.ts 覆盖批量调用、异常处理、模型和工具追问、
 src/core/tools.ts 的 defineTool 封装参数校验和执行。createToolRegistry 用 Map 按名称查找，返回应用端目录 catalog 和可传给 runAgentTurn 的 executeTool。src/tools/ask-user.ts 的 ask_user 接受唯一字段 question，去掉首尾空白后必须是非空字符串。
 
 tests/tools.test.ts 覆盖注册冲突、参数转换与拒绝、未知工具、异常、取消信号和追问后停止同批调用。尚未接入真实模型、CLI 或文件操作。
+
+## 2026-12-15 · 第 9 步
+
+src/tools/workspace.ts 固定工作区根目录，检查输入路径和链接解析后的目标。src/tools/files.ts 的 createFileTools(root) 生成 list_files 和 read_file，调用方用 createToolRegistry 注册。分页从 0 开始，nextOffset 为 null 表示末页。目录按名称排序，每页最多 200 项。UTF-8 文本按 Unicode 码点分页，每次从头分块读取，默认 8000、最多 20000 个码点。
+
+tests/files.test.ts 使用临时项目覆盖目录分页、跨块解码、参数和文件错误、越界链接、模拟模型读取真实文件。另在当前仓库分 5 页读取 src/tools/ask-user.ts，拼接内容与原文件一致。尚未接入真实模型或交互式 CLI，没有写入工具。

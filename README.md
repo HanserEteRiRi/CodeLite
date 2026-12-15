@@ -90,4 +90,19 @@ node src/main.ts --help extra
 
 用 `createToolRegistry([askUserTool])` 注册 [ask_user](src/tools/ask-user.ts)，把返回的 `executeTool` 传给 `runAgentTurn`。当模型请求 `ask_user` 时，工具只接受一个 `question` 字段。执行循环记录去掉首尾空白的问题，取消同批后续调用，等待用户回答。
 
-运行 `node --test tests/tools.test.ts` 离线验证。工具目录 `catalog` 仅供应用端查看名称和描述，尚未接入真实模型、CLI 或文件操作。
+运行 `node --test tests/tools.test.ts` 离线验证。工具目录 `catalog` 仅供应用端查看名称和描述。
+
+## 第 9 步 · 浏览目录与分段读取文件
+
+用 `createToolRegistry(await createFileTools(root))` 将两个[只读工具](src/tools/files.ts)绑定到指定目录。把注册表的 `executeTool` 传给 `runAgentTurn`，执行循环就能把读取结果交回模型。
+
+| 工具 | 输入 | 返回内容 |
+|---|---|---|
+| `list_files` | `path` 默认是根目录，`limit` 默认及上限为 200 | 当前目录按名称排序的一页条目，含类型和目录项总数 |
+| `read_file` | 必填相对路径 `path`，`limit` 默认 8000，最大 20000 | UTF-8 文本片段，按 Unicode 码点计数 |
+
+两个工具的 `offset` 均从 0 开始。解析返回的 JSON 文本后，把 `nextOffset` 作为下一次的 `offset`，直到它为 `null`。例如读取「甲乙甲」，传入 `offset=1` 和 `limit=1` 会得到「乙」，下次从 2 开始。
+
+[工作区模块](src/tools/workspace.ts) 拒绝绝对路径、含 `..` 的路径段和越界链接。目录按页返回前会先列举并排序全部直接子项。文件按块解码，每次从头跳过指定数量的码点，读到下一页的首个码点即可停止。偏移越大，需要扫描的前缀越长。
+
+运行 `node --test tests/files.test.ts`，用临时目录、真实文件和模拟模型验证读操作。当前未接入真实模型或交互式 CLI。
