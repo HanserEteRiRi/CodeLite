@@ -1,12 +1,14 @@
 import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
 import { createChat, modelConfig, runAsk } from './ask.ts'
+import type { OnlineFlags } from './cli.ts'
 import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
 import { MAX_OUTPUT_TOKENS, type ContextBudget, type TokenUsage } from './core/context.ts'
 import type { TurnEvent } from './core/turn.ts'
 import { runDemo } from './demo.ts'
 import { readProjectInstructions } from './project-instructions.ts'
 import { runSessions } from './session-commands.ts'
+import { localSkills, skillLabel } from './skill-commands.ts'
 
 function plainText(text: string) {
   const plain = stripVTControlCharacters(text).replaceAll('\r\n', '\n')
@@ -19,6 +21,7 @@ function display(text: string) {
 
 // 终端展示摘要，回合历史保留原始输出。
 function summarize(name: string | undefined, output: string): string {
+  if (name === 'load_skill') return `已加载 SKILL.md（${Buffer.byteLength(output)} 字节）`
   if (name === 'list_files') {
     const page = JSON.parse(output) as { entries: { name: string }[] }
     return page.entries.map(entry => entry.name).join('、')
@@ -67,12 +70,12 @@ export function runTerminalDemo() {
   return runTerminal('demo')
 }
 
-export function runTerminalAsk(prompt: string, instructions = false) {
-  return runTerminal('online', prompt, undefined, instructions)
+export function runTerminalAsk(prompt: string, flags: OnlineFlags) {
+  return runTerminal('online', prompt, undefined, flags)
 }
 
-export function runTerminalChat(save?: { resume?: string }, instructions = false) {
-  return runTerminal('online', undefined, save, instructions)
+export function runTerminalChat(save: { resume?: string } | undefined, flags: OnlineFlags) {
+  return runTerminal('online', undefined, save, flags)
 }
 
 export async function reviewProjectInstructions(
@@ -155,7 +158,7 @@ async function chatLoop(
 }
 
 async function runTerminal(
-  mode: 'demo' | 'online', prompt?: string, save?: { resume?: string }, instructions = false,
+  mode: 'demo' | 'online', prompt?: string, save?: { resume?: string }, flags?: OnlineFlags,
 ): Promise<number> {
   const config = mode === 'online' ? modelConfig(process.env) : undefined
   if (typeof config === 'string') {
@@ -219,6 +222,7 @@ async function runTerminal(
   try {
     if (config) {
       display(`CodeLite · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
+      const instructions = flags?.instructions
       let projectInstructions: string | undefined
       // 自动发现仅限交互终端，避免把管道里的任务或工具审批当成发送许可。
       if (instructions || lines.terminal) {
@@ -285,6 +289,19 @@ async function runTerminal(
           }
           if (!alreadyShown) render(event)
         },
+      }
+      if (flags?.skills) {
+        const catalog = await localSkills()
+        if (catalog.entries.length) {
+          display(`已启用 ${catalog.entries.length} 项技能。模型将收到名称和简介，发送正文前会单独询问。`)
+          options.skills = {
+            catalog,
+            async confirm(entry) {
+              return await confirm(`允许将${skillLabel(entry)} 的 SKILL.md 正文发送给模型吗？`) === 'once'
+            },
+          }
+        } else display('未发现可用技能，本次不启用 load_skill。')
+        if (signal.aborted) return 130
       }
       if (prompt === undefined) {
         if (config.autoCompact) display('自动摘要已开启，输入预算达到 85% 时可能额外请求一次模型并产生费用。')

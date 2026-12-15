@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -870,4 +870,97 @@ await test('会话中批准修改 AGENTS.md 后仍使用启动快照，下次启
   const next = await run('', 'ask', '--instructions', '继续')
   assert.match(next.requests[3]!.system, /新版本规则/)
   assert.doesNotMatch(next.requests[3]!.system, /启动版本规则/)
+})
+
+async function installFixtureSkill(root: string, body: string, name = 'check-entry') {
+  const dir = join(root, '.code-lite', 'skills', name)
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: 复核入口模块\n---\n${body}`)
+}
+
+function loadSkill(name = 'check-entry'): Reply {
+  return { text: '准备加载技能', calls: [{ id: 'skill1', name: 'load_skill', input: { name } }] }
+}
+
+await test('skills list 和 show 离线可用，项目同名优先，列表不输出正文', async t => {
+  const run = await fixture(t, 'missing', [])
+  const { cwd, temp } = await run('', 'skills', 'list')
+  await installFixtureSkill(temp, '用户正文')
+  await installFixtureSkill(cwd, '工作区正文\u001b[2J\u202e')
+  const list = await run('', 'skills', 'list')
+  assert.equal(list.code, 0, list.output)
+  assert.match(list.output, /项目.*check-entry.*复核入口模块/)
+  assert.doesNotMatch(list.output, /正文/)
+  const show = await run('', 'skills', 'show', 'check-entry')
+  assert.equal(show.code, 0, show.output)
+  assert.match(show.output, /工作区正文/)
+  for (const hidden of ['用户正文', '\u001b', '\u202e']) assert.ok(!show.output.includes(hidden))
+  const invalid = await run('', 'skills', 'show', '../check-entry')
+  assert.equal(invalid.code, 1)
+  assert.doesNotMatch(invalid.output, /正文/)
+  assert.equal(invalid.requests.length, 0)
+})
+
+await test('技能按需发送，批准加载后读文件仍单独审批，目录和项目指令同时生效', async t => {
+  const run = await fixture(t, 'normal', [
+    { text: '普通回答' }, loadSkill(), read('note.txt'), { text: '拒绝后停止' },
+  ])
+  const { cwd, temp } = await run('', 'sessions')
+  await installFixtureSkill(temp, '用户级技能正文')
+  await installFixtureSkill(cwd, '私有步骤812，读取 note.txt')
+  await installFixtureSkill(cwd, '未被选中的步骤813', 'other')
+  await writeFile(join(cwd, 'AGENTS.md'), '项目只用中文')
+  const plain = await run('', 'ask', '普通提问')
+  assert.doesNotMatch(JSON.stringify(plain.requests), /复核入口模块|load_skill|私有步骤812/)
+  const enabled = await run('y\nn\n', 'ask', '--skills', '--instructions', '检查入口')
+  assert.equal(enabled.code, 0, enabled.output)
+  assert.equal(enabled.requests.length, 4)
+  const [, first, loaded, refused] = enabled.requests
+  assert.ok(first && loaded && refused)
+  assert.ok(first.tools.some(tool => tool.name === 'load_skill'))
+  assert.match(first.system, /项目只用中文/)
+  assert.match(first.system, /check-entry.*复核入口模块/)
+  assert.doesNotMatch(JSON.stringify(first), /私有步骤812|用户级技能正文|未被选中的步骤813/)
+  assert.match(JSON.stringify(loaded.messages.at(-1)), /skill1.*私有步骤812/)
+  assert.match(JSON.stringify(refused.messages.at(-1)), /未授权/)
+  assert.doesNotMatch(JSON.stringify(enabled.requests), /用户级技能正文|未被选中的步骤813|仅在临时文件里的内容/)
+})
+
+await test('拒绝发送技能正文和非法技能名时都不泄露内容，非法名不消费下一条输入', async t => {
+  const run = await fixture(t, 'normal', [
+    loadSkill(), { text: '拒绝收到' }, loadSkill('../unknown'), { text: '无此技能' }, { text: '继续答复' },
+  ])
+  const { temp } = await run('', 'sessions')
+  await installFixtureSkill(temp, '不可外发的正文')
+  const chat = await run('尝试加载\nn\n非法请求\n下一条问题\n', 'chat', '--skills')
+  assert.equal(chat.code, 0, chat.output)
+  assert.equal(chat.requests.length, 5)
+  assert.match(chat.output, /用户.*check-entry/)
+  assert.doesNotMatch(chat.output + JSON.stringify(chat.requests), /不可外发的正文/)
+  for (const index of [1, 3]) assert.match(JSON.stringify(chat.requests[index]?.messages.at(-1)), /"is_error":true/)
+  assert.equal(chat.requests[4]?.messages.at(-1)?.content, '下一条问题')
+})
+
+await test('技能正文使用现有大结果预算，清空后再次请求仍需同意', async t => {
+  const run = await fixture(t, 'normal', [loadSkill(), { text: '已收到预览' }, loadSkill(), { text: '已拒绝' }])
+  const { cwd } = await run('', 'sessions')
+  await installFixtureSkill(cwd, '预览起点' + '界'.repeat(9500) + '完整技能结尾')
+  const result = await run('检查入口\ny\n/clear\n再检查\nn\n', 'chat', '--skills')
+  assert.equal(result.code, 0, result.output)
+  assert.equal(result.requests.length, 4)
+  const preview = JSON.stringify(result.requests[1]?.messages.at(-1))
+  assert.match(preview, /预览起点.*read_tool_result/)
+  assert.doesNotMatch(JSON.stringify(result.requests), /完整技能结尾/)
+  assert.doesNotMatch(JSON.stringify(result.requests[3]), /预览起点/)
+  assert.match(JSON.stringify(result.requests[3]?.messages.at(-1)), /未授权发送技能正文/)
+  assert.equal(result.output.split('允许将项目技能').length, 3)
+})
+
+await test('技能目录为空时不发布 load_skill，未注册的调用不能读取本机文件', async t => {
+  const run = await fixture(t, 'normal', [loadSkill(), { text: '没有可用技能' }])
+  const result = await run('', 'ask', '--skills', '使用技能')
+  assert.equal(result.code, 0, result.output)
+  assert.match(result.output, /未发现可用技能/)
+  assert.ok(!result.requests[0]?.tools.some(tool => tool.name === 'load_skill'))
+  assert.match(JSON.stringify(result.requests[1]?.messages.at(-1)), /未知工具/)
 })

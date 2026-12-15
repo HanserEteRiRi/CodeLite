@@ -1,9 +1,14 @@
 import pkg from '../package.json' with { type: 'json' }
 
+export interface OnlineFlags {
+  instructions: boolean
+  skills: boolean
+}
+
 interface Command {
   aliases: string[]
   description: string
-  run: (args: string[], instructions: boolean) => string | Promise<number>
+  run: (args: string[], flags: OnlineFlags) => string | Promise<number>
 }
 
 export const commands = {
@@ -28,22 +33,30 @@ export const commands = {
   ask: {
     aliases: ['ask'],
     description: '向配置的 Anthropic 模型发送一轮任务',
-    async run([prompt = '']: string[], instructions: boolean) {
+    async run([prompt = '']: string[], flags: OnlineFlags) {
       const { runTerminalAsk } = await import('./terminal.ts')
-      return runTerminalAsk(prompt, instructions)
+      return runTerminalAsk(prompt, flags)
     },
   },
   chat: {
     aliases: ['chat'],
     description: '与配置的 Anthropic 模型连续对话，输入 /help 查看会话命令',
-    async run([flag, id]: string[], instructions: boolean) {
+    async run([flag, id]: string[], flags: OnlineFlags) {
       if (flag === '--resume-title' && id) {
         const { resolveTitle } = await import('./session-commands.ts')
         id = await resolveTitle(id)
         if (!id) return 1
       }
       const { runTerminalChat } = await import('./terminal.ts')
-      return runTerminalChat(flag === '--save' ? {} : id ? { resume: id } : undefined, instructions)
+      return runTerminalChat(flag === '--save' ? {} : id ? { resume: id } : undefined, flags)
+    },
+  },
+  skills: {
+    aliases: ['skills'],
+    description: '离线列出或查看本地技能',
+    async run([, name]: string[]) {
+      const { runSkills } = await import('./skill-commands.ts')
+      return runSkills(name)
     },
   },
   sessions: {
@@ -57,7 +70,7 @@ export const commands = {
 } satisfies Record<string, Command>
 
 type CommandName = keyof typeof commands
-type ParseResult = CommandName | 'unknown' | 'too-many' | 'missing-prompt' | 'missing-session' | 'invalid-sessions'
+type ParseResult = CommandName | 'unknown' | 'too-many' | 'missing-prompt' | 'missing-session' | 'invalid-sessions' | 'invalid-skills'
 
 const aliases = new Map<string, CommandName>()
 for (const name of Object.keys(commands) as CommandName[]) {
@@ -75,6 +88,11 @@ export function parseArgs(args: string[]): ParseResult {
     if (args.length > 3) return 'too-many'
     return args[2]?.trim() ? 'chat' : 'missing-session'
   }
+  if (arg === 'skills') {
+    if (args.length === 1 || (args[1] === 'list' && args.length === 2)) return 'skills'
+    if (args[1] === 'show' && args.length === 3 && args[2]?.trim()) return 'skills'
+    return 'invalid-skills'
+  }
   if (arg === 'sessions') {
     if (args.length === 1 || (args[1] === 'list' && args.length === 2)) return 'sessions'
     if (args[1] === 'rename' && args.length === 4 && args[2] && args[3]?.trim()) return 'sessions'
@@ -90,10 +108,18 @@ export function parseArgs(args: string[]): ParseResult {
 }
 
 export function parseInvocation(argv: string[]) {
-  // 只在命令名后消费开关，确保标题和其他参数中的同名文本保持原样。
-  const instructions = (argv[0] === 'chat' || argv[0] === 'ask') && argv[1] === '--instructions'
-  const args = instructions ? argv.toSpliced(1, 1) : argv
-  return { command: parseArgs(args), args: args.slice(1), instructions }
+  const flags: OnlineFlags = { instructions: false, skills: false }
+  let index = 1
+  // 只识别紧跟命令的开关，标题、会话 ID 和离线命令的参数保持原样。
+  if (argv[0] === 'chat' || argv[0] === 'ask') {
+    while (argv[index] === '--instructions' || argv[index] === '--skills') {
+      if (argv[index] === '--instructions') flags.instructions = true
+      else flags.skills = true
+      index++
+    }
+  }
+  const args = argv.toSpliced(1, index - 1)
+  return { command: parseArgs(args), args: args.slice(1), ...flags }
 }
 
 export function formatHelp(): string {
@@ -105,8 +131,8 @@ export function formatHelp(): string {
 
 用法
   node src/main.ts [选项]
-  node src/main.ts ask [--instructions] "你的问题"
-  node src/main.ts chat [--instructions]
+  node src/main.ts ask [--instructions] [--skills] "你的问题"
+  node src/main.ts chat [--instructions] [--skills]
   node src/main.ts chat --save          在用户目录以明文保存会话
   node src/main.ts chat --resume <ID>   从已保存的会话继续，另存为新会话
   node src/main.ts chat --resume-title "标题"   从唯一匹配的标题继续
@@ -114,10 +140,13 @@ export function formatHelp(): string {
   node src/main.ts sessions show <ID>      离线查看对话和工具结果
   node src/main.ts sessions rename <ID> "新标题"
   node src/main.ts sessions delete <ID>    确认后删除本机会话
+  node src/main.ts skills list             查看技能名称、来源和简介
+  node src/main.ts skills show <名称>      本地查看 SKILL.md
 
 项目指令
   交互启动时可选择是否发送工作区 AGENTS.md。管道输入默认跳过。
   在 ask 或 chat 后紧跟 --instructions 表示同意本次发送，如 chat --instructions --save。
+  加 --skills 允许发送技能名称和简介。模型请求加载正文时需单独批准。
 
 选项
 ${options.join('\n')}`

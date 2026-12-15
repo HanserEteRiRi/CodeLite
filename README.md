@@ -66,6 +66,33 @@ node $codeLite chat --instructions --save
 
 启用后，项目指令占用上下文预算。`/clear` 会保留本次启动时的规则。文件修改后需重启并重新启用，恢复旧会话时也要重新选择。
 
+## 让助手按需使用技能
+
+技能是一份可复用的工作流程。例如，在项目的 `.code-lite/skills/check-entry/SKILL.md` 中写入以下内容。
+
+```markdown
+---
+name: check-entry
+description: 检查命令行入口和参数处理
+---
+先找出命令行入口，再检查缺少参数和未知命令时的行为。
+汇报涉及的文件和需要补充的测试。
+```
+
+运行前两条命令可在本机核对技能，不需要 API 密钥。第三条命令让模型根据任务选择技能。
+
+```powershell
+node $codeLite skills list
+node $codeLite skills show check-entry
+node $codeLite ask --skills "请使用 check-entry 检查入口"
+```
+
+也可以运行 `node $codeLite chat --skills`，或用 `chat --instructions --skills --save` 同时启用项目约定和会话保存。当前项目和用户主目录下的 `.code-lite/skills/` 都可放置技能，同名时优先使用有效的项目版本。目录名限 1 至 64 个小写英文字母、数字、连字符或下划线，首字符须为字母或数字。
+
+**加上 `--skills` 就表示同意将可用技能的名称和简介发给模型。** 模型请求 `load_skill` 时，核对来源后输入 `y` 才会发送该技能正文，直接回车拒绝。技能无法代替你批准其他工具操作。修改技能后请重新启动会话。
+
+加载仅涉及 `SKILL.md`，不会自动读取附件或执行脚本。文件需为 UTF-8 普通文件，最多 32 KiB。已批准的正文或预览会进入对话历史，开启保存时也会写入本机日志。恢复这些对话时，即使未启用新技能，旧内容仍可能随历史发送。
+
 ## 对话命令
 
 | 输入 | 作用 |

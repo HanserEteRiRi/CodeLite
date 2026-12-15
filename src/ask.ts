@@ -10,6 +10,7 @@ import { openSessionLog, type SessionEventType } from './session-store.ts'
 import { askUserTool } from './tools/ask-user.ts'
 import { createCommandTool } from './tools/command.ts'
 import { createFileTools } from './tools/files.ts'
+import { createLoadSkillTool, type SkillAccess } from './tools/load-skill.ts'
 import { createResultStore } from './tools/tool-results.ts'
 
 export function modelConfig(env: NodeJS.ProcessEnv) {
@@ -47,6 +48,7 @@ const page = { path: nonempty, offset: integer(0) }
 const replacement = { search: nonempty, replace: string, replaceAll: { type: 'boolean' } }
 const schemas: Record<string, Anthropic.Tool['input_schema']> = {
   ask_user: schema({ question: nonempty }, ['question']),
+  load_skill: schema({ name: nonempty }, ['name']),
   list_files: schema({ ...page, limit: integer(1, 200) }),
   read_file: schema({ ...page, limit: integer(1, 20000) }, ['path']),
   read_tool_result: schema({ ref: nonempty, offset: integer(0), limit: integer(1, 2000) }, ['ref']),
@@ -65,6 +67,7 @@ const schemas: Record<string, Anthropic.Tool['input_schema']> = {
 }
 
 interface AskOptions {
+  skills?: SkillAccess
   projectInstructions?: string
   signal: AbortSignal
   reviewEdit: ReviewEdit
@@ -88,6 +91,7 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
   const store = createResultStore()
   const { catalog, executeTool, compactableTools } = createToolRegistry([
     askUserTool, ...await createFileTools(root), await createCommandTool(root), store.tool,
+    ...(options.skills ? [createLoadSkillTool(options.skills)] : []),
   ])
   const tools = catalog.map(tool => {
     const input_schema = schemas[tool.name]
@@ -101,6 +105,7 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
   const session = createAnthropicSession({
     ...config, tools, compactableTools, onText: options.onText, onError: options.onError,
     ...(options.projectInstructions && { projectInstructions: options.projectInstructions }),
+    ...(options.skills && { skills: options.skills.catalog.entries }),
     onCompact: (count, savedBytes) => options.onCompact?.(count, savedBytes),
     onSnip: (count, savedTokens) => options.onSnip?.(count, savedTokens),
     onSummary: message => options.onSummary?.(message),

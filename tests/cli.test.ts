@@ -51,16 +51,31 @@ function runCli(...args: string[]) {
 
 await test('只在 ask 或 chat 后识别项目指令开关，保留问题和会话参数', () => {
   assert.deepEqual(parseInvocation(['ask', '--instructions', '说明项目']), {
-    command: 'ask', args: ['说明项目'], instructions: true,
+    command: 'ask', args: ['说明项目'], instructions: true, skills: false,
   })
   assert.deepEqual(parseInvocation(['chat', '--instructions', '--resume-title', '测试']), {
-    command: 'chat', args: ['--resume-title', '测试'], instructions: true,
+    command: 'chat', args: ['--resume-title', '测试'], instructions: true, skills: false,
   })
   assert.equal(parseInvocation(['chat', '--instructions', '--save']).command, 'chat')
   assert.equal(parseInvocation(['ask', '--instructions']).command, 'missing-prompt')
   assert.equal(parseInvocation(['chat', '--instructions', '--resume']).command, 'missing-session')
   assert.equal(parseInvocation(['chat', '--resume-title', '--instructions']).instructions, false)
   assert.equal(parseInvocation(['sessions', '--instructions']).command, 'invalid-sessions')
+})
+
+await test('技能开关与项目指令可组合，不能从标题或离线命令误启用', () => {
+  assert.deepEqual(parseInvocation(['chat', '--skills', '--instructions', '--save']), {
+    command: 'chat', args: ['--save'], instructions: true, skills: true,
+  })
+  assert.deepEqual(parseInvocation(['ask', '--instructions', '--skills', '检查']), {
+    command: 'ask', args: ['检查'], instructions: true, skills: true,
+  })
+  assert.equal(parseInvocation(['chat', '--resume-title', '--skills']).skills, false)
+  assert.equal(parseInvocation(['ask', '--skills']).command, 'missing-prompt')
+  assert.equal(parseInvocation(['skills', 'list']).command, 'skills')
+  assert.equal(parseInvocation(['skills', 'show', 'audit']).command, 'skills')
+  assert.equal(parseInvocation(['skills', 'show']).command, 'invalid-skills')
+  assert.equal(parseInvocation(['skills', 'list', 'extra']).command, 'invalid-skills')
 })
 
 await test('交互确认默认跳过项目指令，预览转义控制字符并再次询问', async () => {

@@ -1,8 +1,11 @@
 import { commands, parseInvocation } from './cli.ts'
 
-const { command: result, args, instructions } = parseInvocation(process.argv.slice(2))
+const { command: result, args, ...flags } = parseInvocation(process.argv.slice(2))
 
-if (result === 'invalid-sessions') {
+if (result === 'invalid-skills') {
+  console.error('请使用 skills list 或 skills show <名称>。')
+  process.exitCode = 1
+} else if (result === 'invalid-sessions') {
   console.error('请使用 sessions、sessions show <ID>、sessions rename <ID> "新标题" 或 sessions delete <ID>。')
   process.exitCode = 1
 } else if (result === 'missing-session') {
@@ -17,7 +20,7 @@ if (result === 'invalid-sessions') {
   process.exitCode = 1
 } else {
   try {
-    const output = await commands[result].run(args, instructions)
+    const output = await commands[result].run(args, flags)
     if (typeof output === 'number') process.exitCode = output
     else console.log(output)
   } catch (error) {

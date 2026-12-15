@@ -147,3 +147,7 @@ sessions show <ID> 离线只读回放。src/session-store.ts 逐条校验，src/
 ## 2026-12-16 · 第 25 步
 
 ask 和 chat 支持工作区根目录 AGENTS.md。src/project-instructions.ts 校验 UTF-8、文件身份和 32 KiB 上限。交互模式可预览后同意，管道默认跳过，紧跟命令的 --instructions 显式启用。src/anthropic.ts 在会话内固定系统提示词，主请求和预算共用同一版本。/clear 保留指令，恢复时重新选择。工具授权、独立摘要请求和会话存储保持隔离。
+
+## 2026-12-16 · 第 26 步
+
+skills list / show 提供离线查看，ask 和 chat 使用 --skills 启用技能目录。src/skills.ts 在项目和用户 .code-lite/skills 下发现 SKILL.md，有效项目项优先。src/instruction-file.ts 与项目指令共享读取校验。模型只收到目录中的名称和简介，src/tools/load-skill.ts 按名称逐次确认，重新检查文件摘要后返回正文。正文会进入工具历史。尚无安装、卸载和技能附件读取命令。
