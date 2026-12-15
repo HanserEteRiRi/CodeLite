@@ -44,6 +44,28 @@ node $codeLite chat
 
 全文搜索需要 [ripgrep](https://github.com/BurntSushi/ripgrep)。在 Windows 中可运行 `winget install --exact --id BurntSushi.ripgrep.MSVC --scope user`，然后在新终端用 `rg --version` 检查安装结果。新终端需要重新设置入口路径和模型配置。
 
+## 让助手了解项目约定
+
+在启动 CodeLite 的目录中放一份 `AGENTS.md`，写下项目结构、代码风格和验证方法。例如下面这段可以帮助助手选择合适的测试命令。
+
+```markdown
+项目使用 TypeScript 和 npm。源码放在 src，测试放在 tests。
+修改代码后，先运行 npm run check，再用中文汇报结果。
+```
+
+在交互终端启动 `ask` 或 `chat` 时，如果发现有效文件，输入 `v` 可以先预览，输入 `y` 同意把正文随本次对话发送给模型，直接回车跳过。**请先检查文件内容，尤其是从其他人仓库下载的文件。** 项目约定不会替你批准读写文件或运行命令。
+
+管道输入默认跳过项目指令。已确认文件内容时，可在 `ask` 或 `chat` 后紧跟 `--instructions` 直接启用，不再询问。
+
+```powershell
+node $codeLite ask --instructions "这个项目如何验证修改？"
+node $codeLite chat --instructions --save
+```
+
+只读取当前目录的 `AGENTS.md`，不向父目录或子目录查找。文件须为非空的 UTF-8 普通文件，最多 32 KiB，不能使用链接。显式启用时，如果文件缺失或无效，程序会在请求模型前停止。
+
+启用后，项目指令占用上下文预算。`/clear` 会保留本次启动时的规则。文件修改后需重启并重新启用，恢复旧会话时也要重新选择。
+
 ## 对话命令
 
 | 输入 | 作用 |

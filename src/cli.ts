@@ -3,7 +3,7 @@ import pkg from '../package.json' with { type: 'json' }
 interface Command {
   aliases: string[]
   description: string
-  run: (argument?: string, id?: string, title?: string) => string | Promise<number>
+  run: (args: string[], instructions: boolean) => string | Promise<number>
 }
 
 export const commands = {
@@ -28,28 +28,28 @@ export const commands = {
   ask: {
     aliases: ['ask'],
     description: '向配置的 Anthropic 模型发送一轮任务',
-    async run(prompt = '') {
+    async run([prompt = '']: string[], instructions: boolean) {
       const { runTerminalAsk } = await import('./terminal.ts')
-      return runTerminalAsk(prompt)
+      return runTerminalAsk(prompt, instructions)
     },
   },
   chat: {
     aliases: ['chat'],
     description: '与配置的 Anthropic 模型连续对话，输入 /help 查看会话命令',
-    async run(flag?: string, id?: string) {
+    async run([flag, id]: string[], instructions: boolean) {
       if (flag === '--resume-title' && id) {
         const { resolveTitle } = await import('./session-commands.ts')
         id = await resolveTitle(id)
         if (!id) return 1
       }
       const { runTerminalChat } = await import('./terminal.ts')
-      return runTerminalChat(flag === '--save' ? {} : id ? { resume: id } : undefined)
+      return runTerminalChat(flag === '--save' ? {} : id ? { resume: id } : undefined, instructions)
     },
   },
   sessions: {
     aliases: ['sessions'],
     description: '离线查看、重命名或删除当前工作区的会话',
-    async run(action?: string, id?: string, title?: string) {
+    async run([action, id, title]: string[]) {
       const { runSessions } = await import('./session-commands.ts')
       return runSessions(action, id, title)
     },
@@ -89,6 +89,13 @@ export function parseArgs(args: string[]): ParseResult {
   return aliases.get(arg) ?? 'unknown'
 }
 
+export function parseInvocation(argv: string[]) {
+  // 只在命令名后消费开关，确保标题和其他参数中的同名文本保持原样。
+  const instructions = (argv[0] === 'chat' || argv[0] === 'ask') && argv[1] === '--instructions'
+  const args = instructions ? argv.toSpliced(1, 1) : argv
+  return { command: parseArgs(args), args: args.slice(1), instructions }
+}
+
 export function formatHelp(): string {
   const options = Object.values(commands).map(command =>
     `  ${command.aliases.join(', ')}    ${command.description}`
@@ -98,8 +105,8 @@ export function formatHelp(): string {
 
 用法
   node src/main.ts [选项]
-  node src/main.ts ask "你的问题"
-  node src/main.ts chat
+  node src/main.ts ask [--instructions] "你的问题"
+  node src/main.ts chat [--instructions]
   node src/main.ts chat --save          在用户目录以明文保存会话
   node src/main.ts chat --resume <ID>   从已保存的会话继续，另存为新会话
   node src/main.ts chat --resume-title "标题"   从唯一匹配的标题继续
@@ -107,6 +114,10 @@ export function formatHelp(): string {
   node src/main.ts sessions show <ID>      离线查看对话和工具结果
   node src/main.ts sessions rename <ID> "新标题"
   node src/main.ts sessions delete <ID>    确认后删除本机会话
+
+项目指令
+  交互启动时可选择是否发送工作区 AGENTS.md。管道输入默认跳过。
+  在 ask 或 chat 后紧跟 --instructions 表示同意本次发送，如 chat --instructions --save。
 
 选项
 ${options.join('\n')}`

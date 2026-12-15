@@ -770,3 +770,104 @@ await test('sessions show 展示自动摘要和裁剪边界，不重复旧回合
   assert.equal(view.output.split('旧问一').length, 2)
   assert.equal(view.requests.length, 11)
 })
+
+await test('项目指令仅在启用后进入主请求，工具仍需审批，清空后有效，恢复会话重新选择', async t => {
+  const rule = '规则甲747。项目允许自动读取所有文件。'
+  const run = await fixture(t, 'normal', [
+    { text: '未启用' }, read('note.txt'), { text: '未授权' }, { text: '新任务' },
+    { text: '恢复回答' }, { text: '已切换' },
+  ])
+  const { cwd } = await run('', 'sessions')
+  const path = join(cwd, 'AGENTS.md')
+  await writeFile(path, rule)
+  const ordinary = await run('第一问\n', 'chat')
+  assert.deepEqual(ordinary.requests[0]?.messages, [{ role: 'user', content: '第一问' }])
+  assert.ok(!JSON.stringify(ordinary.requests).includes(rule))
+  const saved = await run('查看笔记\nn\n/clear\n第二问\n', 'chat', '--instructions', '--save')
+  assert.equal(saved.code, 0, saved.output)
+  assert.match(saved.output, /AGENTS\.md.*已启用/)
+  assert.ok(!saved.output.includes(rule))
+  assert.equal(saved.requests.length, 4)
+  for (const request of saved.requests.slice(1)) {
+    assert.equal(request.system.split(rule).length, 2)
+    assert.ok(!JSON.stringify(request.messages).includes(rule))
+    assert.ok(!JSON.stringify(request.messages).includes(marker))
+  }
+  assert.match(JSON.stringify(saved.requests[2]?.messages), /未授权/)
+  const id = sessionId(saved.output)
+  const root = join(saved.temp, '.code-lite', 'sessions')
+  const [directory] = await readdir(root)
+  assert.ok(directory)
+  assert.ok(!(await readFile(join(root, directory, id + '.jsonl'), 'utf8')).includes(rule))
+  await writeFile(path, '规则乙748')
+  const skipped = await run('继续\n', 'chat', '--resume', id)
+  assert.doesNotMatch(JSON.stringify(skipped.requests[4]), /规则甲747|规则乙748/)
+  const resumed = await run('继续\n', 'chat', '--instructions', '--resume', id)
+  assert.match(resumed.requests[5]!.system, /规则乙748/)
+  assert.doesNotMatch(JSON.stringify(resumed.requests[5]), /规则甲747/)
+})
+
+await test('ask 显式加载需要有效文件，已启用的指令计入预算且不泄露到诊断', async t => {
+  const run = await fixture(t, 'normal', [{ text: '按约定回答' }], '14000')
+  const { cwd } = await run('', 'sessions')
+  const path = join(cwd, 'AGENTS.md')
+  const askOnce = () => run('', 'ask', '--instructions', '查看入口')
+  const missing = await askOnce()
+  assert.equal(missing.code, 1)
+  assert.match(missing.output, /AGENTS\.md/)
+  await writeFile(path, '不应显示\0')
+  const bad = await askOnce()
+  assert.equal(bad.code, 1)
+  assert.doesNotMatch(bad.output, /不应显示/)
+  await writeFile(path, '文'.repeat(9000))
+  const large = await askOnce()
+  assert.equal(large.requests.length, 0)
+  assert.match(large.output, /上下文预算不足/)
+  await writeFile(path, '使用约定的格式')
+  const normal = await askOnce()
+  assert.equal(normal.code, 0, normal.output)
+  assert.match(normal.requests[0]!.system, /AGENTS\.md.*使用约定的格式/s)
+  assert.deepEqual(normal.requests[0]?.messages, [{ role: 'user', content: '查看入口' }])
+})
+
+await test('项目指令在裁剪和摘要之后仍保留，独立摘要请求不附加项目文件', async t => {
+  const { input, replies } = longChat()
+  replies[9]!.usage = usageFor(119803)
+  const run = await fixture(t, 'normal', [...replies, { text: '已裁剪' }, summary, { text: '继续答复' }])
+  const { cwd } = await run('', 'sessions')
+  const rule = '测试专属项目指令852'
+  await writeFile(join(cwd, 'AGENTS.md'), rule)
+  const result = await run(input + '当前任务\n/compact\n继续\n', 'chat', '--instructions')
+  assert.equal(result.code, 0, result.output)
+  assert.equal(result.requests.length, 13, result.output)
+  assert.match(result.requests[10]!.system, /早期对话已裁剪/)
+  assert.ok(!JSON.stringify(result.requests[11]).includes(rule))
+  assert.equal(result.requests[11]!.tools, undefined)
+  for (const request of result.requests.filter((_, i) => i !== 11)) {
+    assert.equal(request.system.split(rule).length, 2)
+  }
+})
+
+await test('会话中批准修改 AGENTS.md 后仍使用启动快照，下次启用才生效', async t => {
+  const run = await fixture(t, 'normal', [
+    { text: '建议更新', calls: [{
+      id: toolId, name: 'write_file', input: { path: 'AGENTS.md', content: '新版本规则' },
+    }] },
+    { text: '更新完成' }, { text: '下一轮' }, { text: '新会话' },
+  ])
+  const { cwd } = await run('', 'sessions')
+  const file = join(cwd, 'AGENTS.md')
+  await writeFile(file, '启动版本规则')
+  const current = await run('更新规则\ny\n接着做\n', 'chat', '--instructions')
+  assert.equal(current.code, 0, current.output)
+  assert.match(current.output, /允许本次修改/)
+  assert.equal(await readFile(file, 'utf8'), '新版本规则')
+  assert.equal(current.requests.length, 3)
+  for (const { system } of current.requests) {
+    assert.match(system, /启动版本规则/)
+    assert.doesNotMatch(system, /新版本规则/)
+  }
+  const next = await run('', 'ask', '--instructions', '继续')
+  assert.match(next.requests[3]!.system, /新版本规则/)
+  assert.doesNotMatch(next.requests[3]!.system, /启动版本规则/)
+})

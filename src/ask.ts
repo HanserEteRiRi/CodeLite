@@ -65,6 +65,7 @@ const schemas: Record<string, Anthropic.Tool['input_schema']> = {
 }
 
 interface AskOptions {
+  projectInstructions?: string
   signal: AbortSignal
   reviewEdit: ReviewEdit
   reviewCommand: ReviewCommand
@@ -99,6 +100,7 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
   })
   const session = createAnthropicSession({
     ...config, tools, compactableTools, onText: options.onText, onError: options.onError,
+    ...(options.projectInstructions && { projectInstructions: options.projectInstructions }),
     onCompact: (count, savedBytes) => options.onCompact?.(count, savedBytes),
     onSnip: (count, savedTokens) => options.onSnip?.(count, savedTokens),
     onSummary: message => options.onSummary?.(message),

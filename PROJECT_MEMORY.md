@@ -143,3 +143,7 @@ src/session-commands.ts 提供离线 sessions 列表、rename 和 delete。chat 
 ## 2026-12-16 · 第 24 步
 
 sessions show <ID> 离线只读回放。src/session-store.ts 逐条校验，src/transcript.ts 按回合提取新增内容，保留摘要、清空及中断标记。src/ask.ts 的 turn 附加本轮工具状态和上下文变动标志，stopped 仅记录失败或取消信息，不替代恢复用检查点。旧日志只能区分成功与未成功。查看本机历史时注意 /clear 前的内容仍可见。
+
+## 2026-12-16 · 第 25 步
+
+ask 和 chat 支持工作区根目录 AGENTS.md。src/project-instructions.ts 校验 UTF-8、文件身份和 32 KiB 上限。交互模式可预览后同意，管道默认跳过，紧跟命令的 --instructions 显式启用。src/anthropic.ts 在会话内固定系统提示词，主请求和预算共用同一版本。/clear 保留指令，恢复时重新选择。工具授权、独立摘要请求和会话存储保持隔离。

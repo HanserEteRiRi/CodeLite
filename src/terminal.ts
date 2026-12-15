@@ -5,6 +5,7 @@ import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
 import { MAX_OUTPUT_TOKENS, type ContextBudget, type TokenUsage } from './core/context.ts'
 import type { TurnEvent } from './core/turn.ts'
 import { runDemo } from './demo.ts'
+import { readProjectInstructions } from './project-instructions.ts'
 import { runSessions } from './session-commands.ts'
 
 function plainText(text: string) {
@@ -66,12 +67,26 @@ export function runTerminalDemo() {
   return runTerminal('demo')
 }
 
-export function runTerminalAsk(prompt: string) {
-  return runTerminal('online', prompt)
+export function runTerminalAsk(prompt: string, instructions = false) {
+  return runTerminal('online', prompt, undefined, instructions)
 }
 
-export function runTerminalChat(save?: { resume?: string }) {
-  return runTerminal('online', undefined, save)
+export function runTerminalChat(save?: { resume?: string }, instructions = false) {
+  return runTerminal('online', undefined, save, instructions)
+}
+
+export async function reviewProjectInstructions(
+  content: string, readLine: (prompt: string) => Promise<string | undefined>, preview: (text: string) => void,
+) {
+  const question = `将 AGENTS.md（${Buffer.byteLength(content)} 字节）随本次对话发送给模型吗？[y 同意 / v 查看 / N 跳过] `
+  let answer = await readLine(question)
+  if (answer?.trim().toLowerCase() === 'v') {
+    const visible = content.replaceAll('\r\n', '\n')
+      .replace(/[^\P{Cc}\n]|\p{Bidi_Control}|\p{Zl}|\p{Zp}/gu, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+    preview(visible.split('\n').map(line => '│ ' + line).join('\n'))
+    answer = await readLine('以上为 AGENTS.md 内容。允许本次发送吗？[y/N] ')
+  }
+  return /^(y|yes)$/i.test(answer?.trim() ?? '')
 }
 
 const chatHelp = '/help 查看帮助 · /context 查看预算 · /compact 请求模型摘要（可能计费） · /rename 标题 修改已保存的会话名 · /clear 清空对话 · /exit 退出'
@@ -139,7 +154,9 @@ async function chatLoop(
   return 130
 }
 
-async function runTerminal(mode: 'demo' | 'online', prompt?: string, save?: { resume?: string }): Promise<number> {
+async function runTerminal(
+  mode: 'demo' | 'online', prompt?: string, save?: { resume?: string }, instructions = false,
+): Promise<number> {
   const config = mode === 'online' ? modelConfig(process.env) : undefined
   if (typeof config === 'string') {
     console.error(config)
@@ -202,11 +219,32 @@ async function runTerminal(mode: 'demo' | 'online', prompt?: string, save?: { re
   try {
     if (config) {
       display(`CodeLite · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
+      let projectInstructions: string | undefined
+      // 自动发现仅限交互终端，避免把管道里的任务或工具审批当成发送许可。
+      if (instructions || lines.terminal) {
+        let content: string | undefined
+        try {
+          content = await readProjectInstructions(process.cwd())
+        } catch (error) {
+          console.error(error instanceof Error ? error.message : '无法读取项目指令 AGENTS.md。')
+          if (instructions) return 1
+        }
+        if (instructions && !content) {
+          console.error('已指定 --instructions，请在工作区根目录提供非空的 AGENTS.md。')
+          return 1
+        }
+        if (content && (instructions || await reviewProjectInstructions(content, readLine, display))) {
+          projectInstructions = content
+          display('项目指令 AGENTS.md 已启用，本次会话固定使用启动时的版本。工具仍需单独审批。')
+        } else if (content) display('已跳过 AGENTS.md。')
+        if (signal.aborted) return 130
+      }
       display('大型工具结果会临时保存到本机，清空会话或正常退出时清理。')
       let streaming = false
       let usage: TokenUsage | undefined
       const options: Parameters<typeof createChat>[1] = {
         ...shared,
+        ...(projectInstructions && { projectInstructions }),
         async confirmRead(call) {
           const action = plainText(`${call.name} ${JSON.stringify(call.input)}`)
           return await confirm(`允许 ${action} 并将结果发送给模型吗？`) === 'once'

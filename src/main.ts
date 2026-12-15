@@ -1,7 +1,6 @@
-import { commands, parseArgs } from './cli.ts'
+import { commands, parseInvocation } from './cli.ts'
 
-const args = process.argv.slice(2)
-const result = parseArgs(args)
+const { command: result, args, instructions } = parseInvocation(process.argv.slice(2))
 
 if (result === 'invalid-sessions') {
   console.error('请使用 sessions、sessions show <ID>、sessions rename <ID> "新标题" 或 sessions delete <ID>。')
@@ -18,7 +17,7 @@ if (result === 'invalid-sessions') {
   process.exitCode = 1
 } else {
   try {
-    const output = await commands[result].run(args[1], args[2], args[3])
+    const output = await commands[result].run(args, instructions)
     if (typeof output === 'number') process.exitCode = output
     else console.log(output)
   } catch (error) {

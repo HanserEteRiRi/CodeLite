@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import pkg from '../package.json' with { type: 'json' }
-import { parseArgs } from '../src/cli.ts'
+import { parseArgs, parseInvocation } from '../src/cli.ts'
+import { reviewProjectInstructions } from '../src/terminal.ts'
 
 const entry = fileURLToPath(new URL('../src/main.ts', import.meta.url))
 
@@ -47,6 +48,36 @@ function runCli(...args: string[]) {
   assert.ifError(result.error)
   return result
 }
+
+await test('只在 ask 或 chat 后识别项目指令开关，保留问题和会话参数', () => {
+  assert.deepEqual(parseInvocation(['ask', '--instructions', '说明项目']), {
+    command: 'ask', args: ['说明项目'], instructions: true,
+  })
+  assert.deepEqual(parseInvocation(['chat', '--instructions', '--resume-title', '测试']), {
+    command: 'chat', args: ['--resume-title', '测试'], instructions: true,
+  })
+  assert.equal(parseInvocation(['chat', '--instructions', '--save']).command, 'chat')
+  assert.equal(parseInvocation(['ask', '--instructions']).command, 'missing-prompt')
+  assert.equal(parseInvocation(['chat', '--instructions', '--resume']).command, 'missing-session')
+  assert.equal(parseInvocation(['chat', '--resume-title', '--instructions']).instructions, false)
+  assert.equal(parseInvocation(['sessions', '--instructions']).command, 'invalid-sessions')
+})
+
+await test('交互确认默认跳过项目指令，预览转义控制字符并再次询问', async () => {
+  const content = '检查代码\r\n\u001b[31m私有规则\u202e'
+  const shown: string[] = []
+  const review = (...answers: string[]) => reviewProjectInstructions(
+    content, () => Promise.resolve(answers.shift()), text => shown.push(text),
+  )
+  for (const answer of ['', 'n', 'yes please', '下一条任务']) assert.equal(await review(answer), false)
+  assert.equal(await review(), false)
+  assert.equal(await review('Y'), true)
+  assert.equal(shown.length, 0)
+  assert.equal(await review('v'), false)
+  assert.equal(await review('v', 'yes'), true)
+  assert.equal(shown.length, 2)
+  assert.equal(shown[0], '│ 检查代码\n│ \\u001b[31m私有规则\\u202e')
+})
 
 await test('直接启动和请求帮助时显示相同用法', () => {
   const help = runCli('--help')
