@@ -5,6 +5,7 @@ import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
 import { MAX_OUTPUT_TOKENS, type ContextBudget, type TokenUsage } from './core/context.ts'
 import type { TurnEvent } from './core/turn.ts'
 import { runDemo } from './demo.ts'
+import { runSessions } from './session-commands.ts'
 
 function plainText(text: string) {
   const plain = stripVTControlCharacters(text).replaceAll('\r\n', '\n')
@@ -73,7 +74,7 @@ export function runTerminalChat(save?: { resume?: string }) {
   return runTerminal('online', undefined, save)
 }
 
-const chatHelp = '/help 查看帮助 · /context 查看预算 · /compact 请求模型摘要（可能计费） · /clear 清空对话 · /exit 退出'
+const chatHelp = '/help 查看帮助 · /context 查看预算 · /compact 请求模型摘要（可能计费） · /rename 标题 修改已保存的会话名 · /clear 清空对话 · /exit 退出'
 
 function showContext({ input, limit, source }: ContextBudget) {
   const method = source === 'estimate' ? '本地估算' : '按服务用量校准'
@@ -95,6 +96,13 @@ async function chatLoop(
     const input = line.trim()
     if (!input) continue
     if (input === '/exit') return 0
+    if (/^\/rename(?:\s|$)/u.test(input)) {
+      const title = input.slice('/rename'.length).trim()
+      if (!chat.saved) display('未开启会话保存。请用 chat --save 开始可保存的对话。')
+      else if (!title) display('请使用 /rename 新标题。')
+      else await runSessions('rename', chat.saved.id, title)
+      continue
+    }
     if (input === '/context') {
       showContext(chat.context())
       continue

@@ -3,8 +3,11 @@ import { commands, parseArgs } from './cli.ts'
 const args = process.argv.slice(2)
 const result = parseArgs(args)
 
-if (result === 'missing-session') {
-  console.error('请提供会话 ID，用法为 node src/main.ts chat --resume <ID>。')
+if (result === 'invalid-sessions') {
+  console.error('请使用 sessions、sessions rename <ID> "新标题" 或 sessions delete <ID>。')
+  process.exitCode = 1
+} else if (result === 'missing-session') {
+  console.error('请使用 chat --resume <ID> 或 chat --resume-title "标题" 指定要恢复的会话。')
   process.exitCode = 1
 } else if (result === 'missing-prompt') {
   console.error('请提供任务，例如 node src/main.ts ask "解释这个项目的入口"。')
@@ -15,7 +18,7 @@ if (result === 'missing-session') {
   process.exitCode = 1
 } else {
   try {
-    const output = await commands[result].run(args[1], args[2])
+    const output = await commands[result].run(args[1], args[2], args[3])
     if (typeof output === 'number') process.exitCode = output
     else console.log(output)
   } catch (error) {

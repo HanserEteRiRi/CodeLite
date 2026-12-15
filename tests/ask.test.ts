@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { openSessionLog } from '../src/session-store.ts'
 
 const entry = fileURLToPath(new URL('../src/main.ts', import.meta.url))
 const apiKey = 'fake-key-for-loopback-only'
@@ -641,4 +642,64 @@ await test('chat 默认不保存，无法恢复时不发请求', async t => {
   assert.equal(failed.code, 1)
   assert.match(failed.output, /无法打开会话/)
   assert.equal(failed.requests.length, 1)
+})
+
+await test('保存对话时就能改名，唯一标题可恢复，重名时不向模型发送任何内容', async t => {
+  const run = await fixture(t, 'normal', [{ text: '进度已记录' }, { text: '继续检查' }])
+  const title = '周五的入口重构'
+  const first = await run(`定位入口\n/rename ${title}\n`, 'chat', '--save')
+  assert.equal(first.code, 0, first.output)
+  assert.match(first.output, /已重命名/)
+  const resumed = await run('接着做\n', 'chat', '--resume-title', title)
+  assert.equal(resumed.code, 0, resumed.output)
+  assert.equal(resumed.requests.length, 2)
+  assert.match(JSON.stringify(resumed.requests[1]?.messages), /定位入口.*进度已记录.*接着做/)
+  assert.doesNotMatch(JSON.stringify(resumed.requests), /周五的入口重构|rename/)
+  const renamed = await run('', 'sessions', 'rename', sessionId(resumed.output), title)
+  assert.equal(renamed.code, 0, renamed.output)
+  const duplicate = await run('不应发送\n', 'chat', '--resume-title', title)
+  assert.equal(duplicate.code, 1)
+  assert.match(duplicate.output, /同名.*ID/)
+  const missing = await run('不应发送\n', 'chat', '--resume-title', '不存在')
+  assert.equal(missing.code, 1)
+  assert.match(missing.output, /未找到/)
+  const unsaved = await run('/rename 不应改名\n', 'chat')
+  assert.match(unsaved.output, /未开启会话保存/)
+  assert.equal(unsaved.requests.length, 2)
+})
+
+await test('离线管理不需要模型配置，拒绝、空输入和 EOF 均保留会话，确认只删指定 ID', async t => {
+  const run = await fixture(t, 'missing', [])
+  const empty = await run('', 'sessions')
+  assert.equal(empty.code, 0, empty.output)
+  assert.match(empty.output, /暂无/)
+  const options = {
+    root: join(empty.temp, '.code-lite', 'sessions'), workspace: empty.cwd,
+    model: 'offline', baseURL: 'https://offline.invalid',
+  }
+  const { id, append } = await openSessionLog(options)
+  await append('turn', { messages: [
+    { role: 'user', content: '初始任务' }, { role: 'assistant', content: '不展示正文' },
+  ] })
+  await append('begin')
+  const other = await openSessionLog(options)
+  const before = await run('', 'sessions', 'list')
+  assert.ok(before.output.includes(id))
+  assert.match(before.output, /初始任务/)
+  assert.match(before.output, /未完成/)
+  assert.doesNotMatch(before.output, /不展示正文/)
+  assert.equal((await run('', 'sessions', 'rename', id, '本地标题')).code, 0)
+  for (const answer of ['n\n', '\n', '', 'yes please\n']) {
+    const cancelled = await run(answer, 'sessions', 'delete', id)
+    assert.equal(cancelled.code, 0, cancelled.output)
+    assert.match(cancelled.output, /本地标题.*已取消/s)
+  }
+  assert.equal((await run('y\n', 'sessions', 'delete', id.slice(0, 8))).code, 1)
+  const deleted = await run('y\n', 'sessions', 'delete', id)
+  assert.equal(deleted.code, 0, deleted.output)
+  assert.match(deleted.output, /已删除/)
+  const after = await run('', 'sessions')
+  assert.ok(!after.output.includes(id))
+  assert.ok(after.output.includes(other.id))
+  assert.equal(after.requests.length, 0)
 })

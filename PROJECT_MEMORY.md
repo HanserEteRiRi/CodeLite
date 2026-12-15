@@ -135,3 +135,7 @@ tests/summary.test.ts 与 tests/ask.test.ts 覆盖边界、工具配对、过长
 chat --save 开启本机明文 JSONL 日志，chat --resume <ID> 在相同工作区、模型、服务地址下从最近检查点派生新会话。普通 chat 默认不保存。src/session-store.ts 管理日志与校验，src/ask.ts 区分退出和 /clear，src/summary.ts 与 src/anthropic.ts 投影并验证上下文。恢复不重放工具或继承审批。中断后应核对文件，/clear 保留旧日志。尚无会话列表和自动清理。
 
 GitHub About 和 package.json 使用相同项目简介。仓库使用 MIT 许可证，版权署名 HanserEteRiRi。
+
+## 2026-12-16 · 第 23 步
+
+src/session-commands.ts 提供离线 sessions 列表、rename 和 delete。chat --resume-title 先查找唯一标题再按 ID 恢复，保存模式下可用 /rename。src/session-store.ts 校验工作区日志并独立存放 .title，自定义标题不进入模型上下文。删除有确认和变化检查，无跨进程锁。当前列表逐份扫描日志，不清理旧会话。

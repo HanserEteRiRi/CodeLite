@@ -3,7 +3,7 @@ import pkg from '../package.json' with { type: 'json' }
 interface Command {
   aliases: string[]
   description: string
-  run: (argument?: string, id?: string) => string | Promise<number>
+  run: (argument?: string, id?: string, title?: string) => string | Promise<number>
 }
 
 export const commands = {
@@ -37,14 +37,27 @@ export const commands = {
     aliases: ['chat'],
     description: '与配置的 Anthropic 模型连续对话，输入 /help 查看会话命令',
     async run(flag?: string, id?: string) {
+      if (flag === '--resume-title' && id) {
+        const { resolveTitle } = await import('./session-commands.ts')
+        id = await resolveTitle(id)
+        if (!id) return 1
+      }
       const { runTerminalChat } = await import('./terminal.ts')
       return runTerminalChat(flag === '--save' ? {} : id ? { resume: id } : undefined)
+    },
+  },
+  sessions: {
+    aliases: ['sessions'],
+    description: '离线查看、重命名或删除当前工作区的会话',
+    async run(action?: string, id?: string, title?: string) {
+      const { runSessions } = await import('./session-commands.ts')
+      return runSessions(action, id, title)
     },
   },
 } satisfies Record<string, Command>
 
 type CommandName = keyof typeof commands
-type ParseResult = CommandName | 'unknown' | 'too-many' | 'missing-prompt' | 'missing-session'
+type ParseResult = CommandName | 'unknown' | 'too-many' | 'missing-prompt' | 'missing-session' | 'invalid-sessions'
 
 const aliases = new Map<string, CommandName>()
 for (const name of Object.keys(commands) as CommandName[]) {
@@ -58,9 +71,15 @@ export function parseArgs(args: string[]): ParseResult {
   const [arg] = args
   if (arg === undefined) return 'help'
   if (arg === 'chat' && args[1] === '--save' && args.length === 2) return 'chat'
-  if (arg === 'chat' && args[1] === '--resume') {
+  if (arg === 'chat' && (args[1] === '--resume' || args[1] === '--resume-title')) {
     if (args.length > 3) return 'too-many'
     return args[2]?.trim() ? 'chat' : 'missing-session'
+  }
+  if (arg === 'sessions') {
+    if (args.length === 1 || (args[1] === 'list' && args.length === 2)) return 'sessions'
+    if (args[1] === 'rename' && args.length === 4 && args[2] && args[3]?.trim()) return 'sessions'
+    if (args[1] === 'delete' && args.length === 3 && args[2]) return 'sessions'
+    return 'invalid-sessions'
   }
   if (aliases.get(arg) === 'ask') {
     if (args.length > 2) return 'too-many'
@@ -83,6 +102,10 @@ export function formatHelp(): string {
   node src/main.ts chat
   node src/main.ts chat --save          在用户目录以明文保存会话
   node src/main.ts chat --resume <ID>   从已保存的会话继续，另存为新会话
+  node src/main.ts chat --resume-title "标题"   从唯一匹配的标题继续
+  node src/main.ts sessions [list]
+  node src/main.ts sessions rename <ID> "新标题"
+  node src/main.ts sessions delete <ID>    确认后删除本机会话
 
 选项
 ${options.join('\n')}`
