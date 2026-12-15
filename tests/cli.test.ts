@@ -20,6 +20,11 @@ await test('参数解析可以直接传入数组，无需启动终端进程', ()
   assert.equal(parseArgs(['ask', 'a', 'b']), 'too-many')
   assert.equal(parseArgs(['chat']), 'chat')
   assert.equal(parseArgs(['chat', 'extra']), 'too-many')
+  assert.equal(parseArgs(['chat', '--save']), 'chat')
+  assert.equal(parseArgs(['chat', '--save', 'extra']), 'too-many')
+  assert.equal(parseArgs(['chat', '--resume']), 'missing-session')
+  assert.equal(parseArgs(['chat', '--resume', 'id']), 'chat')
+  assert.equal(parseArgs(['chat', '--resume', 'id', 'extra']), 'too-many')
 })
 
 function runCli(...args: string[]) {

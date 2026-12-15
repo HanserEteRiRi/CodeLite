@@ -3,7 +3,10 @@ import { commands, parseArgs } from './cli.ts'
 const args = process.argv.slice(2)
 const result = parseArgs(args)
 
-if (result === 'missing-prompt') {
+if (result === 'missing-session') {
+  console.error('请提供会话 ID，用法为 node src/main.ts chat --resume <ID>。')
+  process.exitCode = 1
+} else if (result === 'missing-prompt') {
   console.error('请提供任务，例如 node src/main.ts ask "解释这个项目的入口"。')
   process.exitCode = 1
 } else if (result === 'unknown' || result === 'too-many') {
@@ -12,7 +15,7 @@ if (result === 'missing-prompt') {
   process.exitCode = 1
 } else {
   try {
-    const output = await commands[result].run(args[1])
+    const output = await commands[result].run(args[1], args[2])
     if (typeof output === 'number') process.exitCode = output
     else console.log(output)
   } catch (error) {

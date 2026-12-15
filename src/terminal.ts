@@ -69,8 +69,8 @@ export function runTerminalAsk(prompt: string) {
   return runTerminal('online', prompt)
 }
 
-export function runTerminalChat() {
-  return runTerminal('online')
+export function runTerminalChat(save?: { resume?: string }) {
+  return runTerminal('online', undefined, save)
 }
 
 const chatHelp = '/help 查看帮助 · /context 查看预算 · /compact 请求模型摘要（可能计费） · /clear 清空对话 · /exit 退出'
@@ -111,6 +111,7 @@ async function chatLoop(
     if (input === '/clear') {
       await chat.clear()
       display('已清空对话上下文，工作区文件保持现状。')
+      if (chat.saved) display('已保存空上下文。日志中的旧记录仍保留在本机。')
       continue
     }
     if (input === '/help') {
@@ -130,7 +131,7 @@ async function chatLoop(
   return 130
 }
 
-async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<number> {
+async function runTerminal(mode: 'demo' | 'online', prompt?: string, save?: { resume?: string }): Promise<number> {
   const config = mode === 'online' ? modelConfig(process.env) : undefined
   if (typeof config === 'string') {
     console.error(config)
@@ -241,11 +242,21 @@ async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<nu
       }
       if (prompt === undefined) {
         if (config.autoCompact) display('自动摘要已开启，输入预算达到 85% 时可能额外请求一次模型并产生费用。')
-        const chat = await createChat(config, options)
+        const chat = await createChat(config, options, save).catch((error: unknown) => {
+          if (!save) throw error
+          console.error('无法打开会话，请核对 ID、工作区、模型、服务地址以及本机日志的权限和完整性。')
+        })
+        if (!chat) return 1
         try {
+          if (chat.saved) {
+            if (save?.resume) display(`已恢复 ${chat.saved.count} 条消息，旧审批和临时结果已失效。原会话保持不变。`)
+            if (chat.saved.interrupted) display('上次记录未完成，已退回最近的完整记录。请核对实际文件，程序不会重试旧操作。')
+            display(`会话 ID  ${chat.saved.id}`)
+            display('对话和工具数据将以明文保存在 ~/.code-lite/sessions 下，/clear 不删除日志。')
+          }
           return await chatLoop(chat, readLine, signal)
         } finally {
-          await chat.clear()
+          await chat.close()
         }
       }
       const turn = await runAsk(prompt, config, options)

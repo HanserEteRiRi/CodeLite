@@ -1,7 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applySummary, planSummary } from '../src/summary.ts'
+import { applySummary, planSummary, projectHistory } from '../src/summary.ts'
 
 type Message = Anthropic.MessageParam
 
@@ -50,6 +50,18 @@ await test('摘要材料保留角色、工具配对和错误状态，按码点�
     batch[3],
   ])
   assert.deepEqual(messages, original)
+})
+
+await test('检查点保留工具参数和结果全文，过滤隐藏块并拒绝不完整配对', () => {
+  const saved = projectHistory(batch, batch.length, 'checkpoint')
+  assert.ok(saved)
+  assert.match(JSON.stringify(saved), /参数尾部.*结果尾部/)
+  assert.partialDeepStrictEqual(saved[2]?.content, [
+    { type: 'tool_result', tool_use_id: 'B', content: '读取失败', is_error: true },
+  ])
+  assert.doesNotMatch(JSON.stringify(saved), /隐藏|thinking|signature/)
+  assert.equal(projectHistory(batch, 2, 'checkpoint'), undefined)
+  assert.equal(projectHistory(batch.toSpliced(2, 1), 3, 'checkpoint'), undefined)
 })
 
 await test('已发送边界或尾部六条落在工具回合中时保留整轮', () => {

@@ -16,16 +16,17 @@ function excerpt(text: string) {
   return text.slice(0, end)
 }
 
-// 只提取可见文本和工具数据，不把供应商的思考、签名、引用元数据发往摘要请求。
-function project(messages: readonly Message[], end: number) {
-  const source: object[] = []
+// 摘要和会话存档共享回合校验，只保留可见文本和配对的工具数据。
+export function projectHistory(messages: readonly Message[], end: number, mode: 'summary' | 'checkpoint') {
+  const source: Message[] = []
   const ids = new Set<string>()
   const pending = new Set<string>()
   let next: 'prompt' | 'assistant' | 'results' = 'prompt'
   for (const message of messages.slice(0, end)) {
+    if (!message) return
     const { role, content } = message
     if (next === 'prompt') {
-      if (!startsTurn(message)) return
+      if (role !== 'user' || typeof content !== 'string' || !content.trim()) return
       source.push({ role, content })
       ids.clear()
       next = 'assistant'
@@ -33,14 +34,14 @@ function project(messages: readonly Message[], end: number) {
     }
     if (next === 'results') {
       if (role !== 'user' || !Array.isArray(content)) return
-      const results = []
+      const results: Anthropic.ToolResultBlockParam[] = []
       for (const block of content) {
         if (block?.type !== 'tool_result' || !pending.delete(block.tool_use_id) ||
             typeof block.content !== 'string' ||
             (block.is_error !== undefined && typeof block.is_error !== 'boolean')) return
         results.push({
           type: block.type, tool_use_id: block.tool_use_id,
-          is_error: block.is_error ?? false, content: excerpt(block.content),
+          is_error: block.is_error ?? false, content: mode === 'summary' ? excerpt(block.content) : block.content,
         })
       }
       if (pending.size) return
@@ -57,7 +58,7 @@ function project(messages: readonly Message[], end: number) {
       continue
     }
     if (!Array.isArray(content)) return
-    const blocks = []
+    const blocks: Anthropic.ContentBlockParam[] = []
     for (const block of content) {
       if (!block || block.type === 'tool_result') return
       if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
@@ -69,7 +70,7 @@ function project(messages: readonly Message[], end: number) {
           !input || typeof input !== 'object' || Array.isArray(input)) return
       ids.add(id)
       pending.add(id)
-      blocks.push({ type: block.type, id, name, input: excerpt(JSON.stringify(input)) })
+      blocks.push({ type: block.type, id, name, input: mode === 'summary' ? excerpt(JSON.stringify(input)) : input })
     }
     if (!blocks.length) return
     source.push({ role, content: blocks })
@@ -85,7 +86,7 @@ export function planSummary(messages: readonly Message[], seenCount: number) {
   if (end < 2) return
   const previous = messages[1]?.content
   if (end === 2 && typeof previous === 'string' && previous.startsWith(label)) return
-  const source = project(messages, end)
+  const source = projectHistory(messages, end, 'summary')
   if (source) return { end, source: JSON.stringify(source) }
 }
 
@@ -101,7 +102,7 @@ function summaryText(text: string) {
 export function applySummary(messages: readonly Message[], end: number, text: string): Message[] | undefined {
   if (!Number.isSafeInteger(end) || end < 2 || end > messages.length - keepRecent || !startsTurn(messages[end])) return
   const body = summaryText(text)
-  if (!body || !project(messages, end)) return
+  if (!body || !projectHistory(messages, end, 'summary')) return
   const summary: Message = { role: 'assistant', content: label + '\n' + body }
   // 首条任务与尾部不变，比较被替换的部分即可。
   const bytes = (value: object) => Buffer.byteLength(JSON.stringify(value))

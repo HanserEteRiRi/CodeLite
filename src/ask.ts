@@ -6,6 +6,7 @@ import { DEFAULT_CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, type ContextBudget, type Tok
 import { createResultProjection } from './core/result-budget.ts'
 import { createToolRegistry } from './core/tools.ts'
 import { replayTurn, type ToolCall, type TurnEvent } from './core/turn.ts'
+import { openSessionLog } from './session-store.ts'
 import { askUserTool } from './tools/ask-user.ts'
 import { createCommandTool } from './tools/command.ts'
 import { createFileTools } from './tools/files.ts'
@@ -81,7 +82,7 @@ interface AskOptions {
 
 type ModelConfig = Exclude<ReturnType<typeof modelConfig>, string>
 
-export async function createChat(config: ModelConfig, options: AskOptions) {
+export async function createChat(config: ModelConfig, options: AskOptions, save?: { resume?: string }) {
   const root = process.cwd()
   const store = createResultStore()
   const { catalog, executeTool, compactableTools } = createToolRegistry([
@@ -93,6 +94,9 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
     return { ...tool, input_schema }
   })
   const { createAnthropicSession } = await import('./anthropic.ts')
+  const log = save && await openSessionLog({
+    workspace: root, model: config.model, baseURL: config.baseURL, ...save,
+  })
   const session = createAnthropicSession({
     ...config, tools, compactableTools, onText: options.onText, onError: options.onError,
     onCompact: (count, savedBytes) => options.onCompact?.(count, savedBytes),
@@ -100,8 +104,18 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
     onSummary: message => options.onSummary?.(message),
     onBudget: budget => options.onBudget?.(budget),
     onUsage: usage => options.onUsage?.(usage),
-  })
+  }, log?.restored)
   let busy = false
+
+  async function persist(type: 'begin' | 'turn' | 'summary' | 'clear') {
+    if (!log) return
+    try {
+      await log.append(type, type === 'begin' ? undefined : session.checkpoint())
+    } catch (error) {
+      options.onError('会话写入失败，将停止对话。请核对工作区，已执行的操作不会自动撤销。')
+      throw error
+    }
+  }
 
   function ensureIdle() {
     if (busy) throw new Error('当前回合尚未结束')
@@ -117,6 +131,7 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
     const refs: string[] = []
     let remembered = false
     try {
+      await persist('begin')
       const model = session.startTurn()
       const project = createResultProjection(async output => {
         const bytes = Buffer.byteLength(output)
@@ -150,6 +165,7 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
       const turn = replayTurn(events)
       if (turn.status === 'completed' || turn.status === 'waiting') {
         model.remember(await project(events))
+        await persist('turn')
         remembered = true
       }
       return turn
@@ -164,6 +180,7 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
     busy = true
     try {
       session.clear()
+      await persist('clear')
       await store.clear().catch(cleanupFailed)
     } finally {
       busy = false
@@ -174,13 +191,19 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
     ensureIdle()
     busy = true
     try {
-      return await session.compact(options.signal)
+      const result = await session.compact(options.signal)
+      if (result.changed) await persist('summary')
+      return result.message
     } finally {
       busy = false
     }
   }
 
-  return { send, clear, compact, context: () => session.context() }
+  return {
+    send, clear, compact, context: () => session.context(),
+    saved: log && { id: log.id, interrupted: log.interrupted, count: session.messageCount },
+    close: () => store.clear().catch(cleanupFailed),
+  }
 }
 
 export async function runAsk(prompt: string, config: ModelConfig, options: AskOptions) {
@@ -188,6 +211,6 @@ export async function runAsk(prompt: string, config: ModelConfig, options: AskOp
   try {
     return await chat.send(prompt)
   } finally {
-    await chat.clear()
+    await chat.close()
   }
 }

@@ -1,7 +1,9 @@
 {
   "name": "code-lite",
   "version": "0.1.0",
+  "description": "一款用 TypeScript 编写的终端 AI 编程助手，支持代码搜索、文件修改、命令审批和多轮对话。",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "packageManager": "npm@11.21.3",
   "engines": {

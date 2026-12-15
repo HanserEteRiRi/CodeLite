@@ -8,7 +8,7 @@ import type { Model, ModelMessage, ModelReply } from './core/model.ts'
 import type { ToolCall, TurnEvent } from './core/turn.ts'
 import { microcompact } from './microcompact.ts'
 import { selectSnip } from './snip.ts'
-import { applySummary, planSummary } from './summary.ts'
+import { applySummary, planSummary, projectHistory } from './summary.ts'
 
 interface AnthropicOptions {
   model: string
@@ -44,6 +44,32 @@ interface History {
 
 function emptyHistory(): History {
   return { messages: [], seenCount: 0, snipBoundary: 0, calibration: undefined }
+}
+
+// 只接受已提交的对话视图。配置、用量校准、审批及临时文件都属于当前进程。
+function checkpoint(value: unknown) {
+  if (!value || typeof value !== 'object' || !('messages' in value) || !Array.isArray(value.messages) ||
+      !('seenCount' in value) || !('snipBoundary' in value)) throw new Error('会话结构无效')
+  const { seenCount, snipBoundary } = value
+  const messages = projectHistory(value.messages, value.messages.length, 'checkpoint')
+  if (!messages || typeof seenCount !== 'number' || !Number.isSafeInteger(seenCount) ||
+      seenCount < 0 || seenCount > messages.length ||
+      typeof snipBoundary !== 'number' || !Number.isSafeInteger(snipBoundary) ||
+      snipBoundary < 0 || snipBoundary > seenCount ||
+      (snipBoundary && typeof messages[snipBoundary]?.content !== 'string')) throw new Error('会话历史无效')
+  for (const { role, content } of messages) {
+    if (role !== 'user' || !Array.isArray(content)) continue
+    for (const block of content) {
+      if (block.type !== 'tool_result' || typeof block.content !== 'string' || !block.content.startsWith('{')) continue
+      let data: unknown
+      try { data = JSON.parse(block.content) } catch { continue }
+      if (data && typeof data === 'object' && 'tool' in data && data.tool === 'read_tool_result' &&
+          'preview' in data && typeof data.preview === 'string') {
+        block.content = JSON.stringify({ preview: data.preview, notice: '上次会话的临时结果已过期' })
+      }
+    }
+  }
+  return { messages, seenCount, snipBoundary }
 }
 
 function systemPrompt(snipBoundary: number) {
@@ -247,7 +273,7 @@ async function summarize(
   }
 }
 
-export function createAnthropicSession(options: AnthropicOptions) {
+export function createAnthropicSession(options: AnthropicOptions, restored?: unknown) {
   const ignoreLog = () => undefined
   const client = new Anthropic({
     baseURL: options.baseURL,
@@ -258,17 +284,19 @@ export function createAnthropicSession(options: AnthropicOptions) {
     logger: { debug: ignoreLog, info: ignoreLog, warn: ignoreLog, error: ignoreLog },
     fetchOptions: { redirect: 'manual' },
   })
-  let history = emptyHistory()
+  let history: History = restored === undefined ? emptyHistory() : { ...checkpoint(restored), calibration: undefined }
   const automatic = { failures: 0 }
   return {
     startTurn: () => modelForTurn(client, options, history, automatic),
+    checkpoint: () => checkpoint(history),
+    get messageCount() { return history.messages.length },
     async compact(signal: AbortSignal) {
       const result = await summarize(client, options, history, signal)
       signal.throwIfAborted()
-      if (!result.ok) return `${result.reason}，保留原有历史。`
+      if (!result.ok) return { changed: false, message: `${result.reason}，保留原有历史。` }
       history = result.history
       automatic.failures = 0
-      return `历史摘要已保存到当前会话，预计节省 ${result.saved} 个 Token。`
+      return { changed: true, message: `历史摘要已保存到当前会话，预计节省 ${result.saved} 个 Token。` }
     },
     context(): ContextBudget {
       const { messages, calibration, snipBoundary } = history

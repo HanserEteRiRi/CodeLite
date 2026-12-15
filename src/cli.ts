@@ -3,7 +3,7 @@ import pkg from '../package.json' with { type: 'json' }
 interface Command {
   aliases: string[]
   description: string
-  run: (argument?: string) => string | Promise<number>
+  run: (argument?: string, id?: string) => string | Promise<number>
 }
 
 export const commands = {
@@ -36,15 +36,15 @@ export const commands = {
   chat: {
     aliases: ['chat'],
     description: '与配置的 Anthropic 模型连续对话，输入 /help 查看会话命令',
-    async run() {
+    async run(flag?: string, id?: string) {
       const { runTerminalChat } = await import('./terminal.ts')
-      return runTerminalChat()
+      return runTerminalChat(flag === '--save' ? {} : id ? { resume: id } : undefined)
     },
   },
 } satisfies Record<string, Command>
 
 type CommandName = keyof typeof commands
-type ParseResult = CommandName | 'unknown' | 'too-many' | 'missing-prompt'
+type ParseResult = CommandName | 'unknown' | 'too-many' | 'missing-prompt' | 'missing-session'
 
 const aliases = new Map<string, CommandName>()
 for (const name of Object.keys(commands) as CommandName[]) {
@@ -57,6 +57,11 @@ for (const name of Object.keys(commands) as CommandName[]) {
 export function parseArgs(args: string[]): ParseResult {
   const [arg] = args
   if (arg === undefined) return 'help'
+  if (arg === 'chat' && args[1] === '--save' && args.length === 2) return 'chat'
+  if (arg === 'chat' && args[1] === '--resume') {
+    if (args.length > 3) return 'too-many'
+    return args[2]?.trim() ? 'chat' : 'missing-session'
+  }
   if (aliases.get(arg) === 'ask') {
     if (args.length > 2) return 'too-many'
     return args[1]?.trim() ? 'ask' : 'missing-prompt'
@@ -76,6 +81,8 @@ export function formatHelp(): string {
   node src/main.ts [选项]
   node src/main.ts ask "你的问题"
   node src/main.ts chat
+  node src/main.ts chat --save          在用户目录以明文保存会话
+  node src/main.ts chat --resume <ID>   从已保存的会话继续，另存为新会话
 
 选项
 ${options.join('\n')}`

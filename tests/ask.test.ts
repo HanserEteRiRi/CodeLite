@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -70,6 +70,11 @@ type Mode = 'normal' | 'unauthorized' | 'missing' | 'truncated'
 type Step = Reply | ((request: RequestBody) => Reply)
 
 async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: Step[], window?: string, autoCompact = false) {
+  const run = await fixture(t, mode, chat, window, autoCompact)
+  return chat ? run(input, 'chat') : run(input, 'ask', '读取笔记')
+}
+
+async function fixture(t: TestContext, mode: Mode, chat?: Step[], window?: string, autoCompact = false) {
   const cwd = await mkdtemp(join(tmpdir(), 'codelite-ask-'))
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const temp = await mkdtemp(join(tmpdir(), 'codelite-ask-temp-'))
@@ -105,29 +110,30 @@ async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: 
   await once(server, 'listening')
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
-  const args = chat ? ['chat'] : ['ask', '读取笔记']
-  const child = spawn(process.execPath, [entry, ...args], {
-    cwd, timeout: 15000, windowsHide: true,
-    env: {
-      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-      TEMP: temp, TMP: temp, TMPDIR: temp,
-      ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`,
-      ANTHROPIC_API_KEY: mode === 'missing' ? '' : apiKey,
-      ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_MODEL: mode === 'missing' ? '' : model,
-      CODELITE_CONTEXT_WINDOW: window,
-      CODELITE_AUTO_COMPACT: autoCompact ? '1' : undefined,
-    },
-  })
-  let output = ''
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.setEncoding('utf8').on('data', (chunk: string) => { output += chunk })
+  return async function run(input: string, ...args: string[]) {
+    const child = spawn(process.execPath, [entry, ...args], {
+      cwd, timeout: 15000, windowsHide: true,
+      env: {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+        HOME: temp, USERPROFILE: temp, TEMP: temp, TMP: temp, TMPDIR: temp,
+        ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`,
+        ANTHROPIC_API_KEY: mode === 'missing' ? '' : apiKey,
+        ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_MODEL: mode === 'missing' ? '' : model,
+        CODELITE_CONTEXT_WINDOW: window,
+        CODELITE_AUTO_COMPACT: autoCompact ? '1' : undefined,
+      },
+    })
+    let output = ''
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding('utf8').on('data', (chunk: string) => { output += chunk })
+    }
+    child.stdin.end(input)
+    const [code] = await once(child, 'close') as [number | null]
+    assert.notEqual(code, null, output)
+    assert.ok(!output.includes(apiKey))
+    assert.deepEqual((await readdir(temp)).filter(name => name.startsWith('codelite-results-')), [])
+    return { code, output, requests: bodies.map(body => JSON.parse(body) as RequestBody), cwd, temp }
   }
-  child.stdin.end(input)
-  const [code] = await once(child, 'close') as [number | null]
-  assert.notEqual(code, null, output)
-  assert.ok(!output.includes(apiKey))
-  assert.deepEqual((await readdir(temp)).filter(name => name.startsWith('codelite-results-')), [])
-  return { code, output, requests: bodies.map(body => JSON.parse(body) as RequestBody), cwd }
 }
 
 for (const approved of [true, false]) {
@@ -577,4 +583,62 @@ await test('chat 摘要请求超限时不发出，近期消息仍超限时不应
   ], '12000')
   assert.equal(after.requests.length, 5)
   assert.match(after.output, /仍超出预算.*保留原有历史.*按服务用量校准/s)
+})
+
+function sessionId(output: string) {
+  const id = /会话 ID\s+([a-f0-9-]{36})/.exec(output)?.[1]
+  assert.ok(id, output)
+  return id
+}
+
+await test('chat 恢复工具对话时不执行旧调用，重复读取仍需审批，清空后可从空历史继续', async t => {
+  const run = await fixture(t, 'normal', [
+    read('note.txt'), { text: '已读笔记' }, read('note.txt'), { text: '未批准' }, { text: '从头开始' },
+  ])
+  const first = await run('查看笔记\ny\n/exit\n', 'chat', '--save')
+  const id = sessionId(first.output)
+  const root = join(first.temp, '.code-lite', 'sessions')
+  const [folder] = await readdir(root)
+  assert.ok(folder)
+  const saved = await readFile(join(root, folder, id + '.jsonl'), 'utf8')
+  assert.ok(saved.includes(marker))
+  assert.ok(!saved.includes(apiKey))
+  assert.doesNotMatch(saved, /127\.0\.0\.1|requestId/)
+  const second = await run('再读一次\nn\n/clear\n/exit\n', 'chat', '--resume', id)
+  assert.equal(second.code, 0, second.output)
+  assert.match(second.output, /已恢复 4 条消息/)
+  assert.equal(second.output.split('允许 read_file').length, 2)
+  assert.equal(second.requests.length, 4)
+  assert.match(JSON.stringify(second.requests[2]?.messages), /查看笔记.*tool_use.*tool_result.*已读笔记.*再读一次/)
+  assert.match(JSON.stringify(second.requests[3]?.messages.at(-1)), /未授权/)
+  const branch = sessionId(second.output)
+  assert.notEqual(branch, id)
+  const final = await run('新话题\n', 'chat', '--resume', branch)
+  assert.deepEqual(final.requests[4]?.messages, [{ role: 'user', content: '新话题' }])
+})
+
+await test('chat 恢复摘要和等待回答的回合，忽略断流草稿，旧临时引用失效', async t => {
+  const { input, replies } = longChat()
+  const run = await fixture(t, 'normal', [
+    ...replies, summary, read('large.txt'),
+    { text: '追问', calls: [{ id: 'ask', name: 'ask_user', input: { question: '继续验证吗？' } }] },
+    { text: '断流草稿', truncated: true }, { text: '继续验证' },
+  ])
+  const first = await run(input + '/compact\n看大文件\ny\n失败问\n', 'chat', '--save')
+  const resumed = await run('/context\n确认\n', 'chat', '--resume', sessionId(first.output))
+  assert.equal(resumed.code, 0, resumed.output)
+  assert.match(resumed.output, /上次记录未完成.*本地估算/s)
+  const context = JSON.stringify(resumed.requests.at(-1)?.messages)
+  assert.match(context, /历史摘要.*临时结果已过期.*继续验证吗.*确认/)
+  assert.doesNotMatch(context, /旧问一|断流草稿|失败问|仅在最后一页|read_tool_result/)
+})
+
+await test('chat 默认不保存，无法恢复时不发请求', async t => {
+  const run = await fixture(t, 'normal', [{ text: '普通回答' }])
+  const regular = await run('普通会话\n', 'chat')
+  assert.ok(!(await readdir(regular.temp)).includes('.code-lite'))
+  const failed = await run('不应发送\n', 'chat', '--resume', '../invalid')
+  assert.equal(failed.code, 1)
+  assert.match(failed.output, /无法打开会话/)
+  assert.equal(failed.requests.length, 1)
 })

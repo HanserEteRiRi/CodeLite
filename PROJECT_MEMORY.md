@@ -129,3 +129,9 @@ tests/snip.test.ts 和 tests/ask.test.ts 使用合成对话及本地服务覆盖
 chat 新增 /compact。CODELITE_AUTO_COMPACT=1 开启自动摘要，默认关闭。src/summary.ts 选择完整回合、投影旧消息并校验摘要。src/anthropic.ts 复用流校验逻辑，发起无工具摘要请求，保留首条任务及至少 6 条近期消息。新摘要归入助手角色。摘要用量不校准主会话，自动模式先试算后提交，失败 3 次暂停。
 
 tests/summary.test.ts 与 tests/ask.test.ts 覆盖边界、工具配对、过长或无效摘要、断流回滚、预算和连续失败。使用本地模拟服务，摘要语义质量和真实费用未实测。会话仍只在进程内有效。
+
+## 2026-12-16 · 第 22 步
+
+chat --save 开启本机明文 JSONL 日志，chat --resume <ID> 在相同工作区、模型、服务地址下从最近检查点派生新会话。普通 chat 默认不保存。src/session-store.ts 管理日志与校验，src/ask.ts 区分退出和 /clear，src/summary.ts 与 src/anthropic.ts 投影并验证上下文。恢复不重放工具或继承审批。中断后应核对文件，/clear 保留旧日志。尚无会话列表和自动清理。
+
+GitHub About 和 package.json 使用相同项目简介。仓库使用 MIT 许可证，版权署名 HanserEteRiRi。
