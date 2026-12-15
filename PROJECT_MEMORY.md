@@ -25,3 +25,9 @@ Node.js 24.22.3 下 `node --test tests/cli.test.ts` 共 6 项通过。尚未配�
 推荐 Node.js 26.15.0 与 npm 11.21.3，保留 Node.js 24 的运行兼容性与类型基线。仅开发阶段使用 TypeScript 6.0、ESLint 10 及 typescript-eslint 8。package-lock.json 固定依赖，运行时零第三方依赖。
 
 `npm run check` 或 `node --run check` 依次执行严格类型检查、带类型信息的 ESLint 和自动发现的测试。Node.js 26.15.0 干净安装后，类型检查、Lint 和 6 项测试通过。参数解析显式区分缺少参数和空字符串，测试显式等待 node:test 返回的 Promise。
+
+## 2026-12-15 · 第 5 步
+
+src/core/turn.ts 定义单回合事件 TurnEvent 和快照 TurnSnapshot。replayTurn 读取内存中的事件，按调用 ID 匹配工具结果，保留请求顺序。缺失结果保持 unresolved，收到明确结果后才允许最终答复或提问。失败或取消可中断回合。提问结束当前回合，用户回答开启下一回合。
+
+tests/turn.test.ts 覆盖直接答复、乱序结果、缺失结果、提问、失败与取消、非法记录。含 CLI 共 12 项测试。CLI 行为未变，暂未执行工具、接入模型或持久化。下一步建议先定义模型接口，用预设回复验证对话流程。
