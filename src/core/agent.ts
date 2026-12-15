@@ -1,9 +1,11 @@
+import { createEditSession, type ApplyEdit, type ReviewEdit } from './approval.ts'
 import { requestModelStep, type Model } from './model.ts'
 import { replayTurn, type ToolCall, type ToolResult, type TurnEvent } from './turn.ts'
 
 export type ToolExecutor = (
   call: ToolCall,
   signal?: AbortSignal,
+  applyEdit?: ApplyEdit,
 ) => Promise<ToolResult | { question: string }>
 
 export interface AgentOptions {
@@ -11,12 +13,26 @@ export interface AgentOptions {
   userMessage: string
   model: Model
   executeTool: ToolExecutor
+  reviewEdit?: ReviewEdit
   maxSteps?: number
   signal?: AbortSignal
 }
 
 /** 每一步只计一次模型请求，同批工具按请求顺序执行。 */
 export async function runAgentTurn(options: AgentOptions): Promise<TurnEvent[]> {
+  const edits = createEditSession(options.turnId, options.reviewEdit, options.signal)
+  try {
+    return await runLoop(options, edits.forCall)
+  } finally {
+    // 完成、追问、中断和异常退出都必须释放本轮权限。
+    edits.close()
+  }
+}
+
+async function runLoop(
+  options: AgentOptions,
+  editForCall: (id: string) => ApplyEdit,
+): Promise<TurnEvent[]> {
   const { turnId, userMessage, model, executeTool, maxSteps = 12, signal } = options
   if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) {
     throw new RangeError('maxSteps 必须是正安全整数')
@@ -51,7 +67,7 @@ export async function runAgentTurn(options: AgentOptions): Promise<TurnEvent[]> 
         result = { status: 'cancelled', output: '工具未执行' }
       } else {
         try {
-          const reply = await executeTool(structuredClone(event.call), signal)
+          const reply = await executeTool(structuredClone(event.call), signal, editForCall(callId))
           if ('question' in reply) {
             question = reply.question
             result = question.trim()

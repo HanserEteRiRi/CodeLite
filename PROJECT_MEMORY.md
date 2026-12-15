@@ -61,3 +61,9 @@ tests/files.test.ts 使用临时项目覆盖目录分页、跨块解码、参数
 createFileTools 增加 grep_files。通过 PATH 中的 rg 直接搜索工作区，不经过 shell。默认按字面量搜索，regex 可开启正则。遍历时跳过隐藏项和 node_modules，不跟随链接。按匹配行返回路径、行号和文本，默认 50 行，最多 200 行。
 
 tests/search.test.ts 使用临时项目覆盖搜索范围、长行命中、截断、参数错误、越界、预取消和模拟模型接收搜索结果。Node.js 24 与 ripgrep 15.2 下 7 项搜索测试通过。在当前项目的 src 目录搜索 runAgentTurn，定位到 src/core/agent.ts 第 19 行。Windows 用户环境另用 winget 安装了 ripgrep 16。尚未接入交互式 CLI。
+
+## 2026-12-15 · 第 11 步
+
+src/core/approval.ts 的 createEditSession 按回合管理编辑授权。工具用 applyEdit 提交规范路径、原文、候选全文和读写回调。reviewEdit 按请求 ID 响应单次允许、本轮同文件允许或拒绝。保存前重读原文，内容变化则停止提交。
+
+tests/approval.test.ts 用内存文件验证授权范围、失效响应、内容冲突、无变化跳过和取消。另用两轮模拟调用复验 T3，第一轮只允许将“甲乙甲”改成“一乙甲”，第二轮再次询问并拒绝，内容保持“一乙甲”。没有真实文件写入工具、交互式 CLI 或审批持久化。
