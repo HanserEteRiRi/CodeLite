@@ -93,3 +93,9 @@ src/core/agent.ts 通过 onEvent 传出事件副本，src/demo.ts 根据工具�
 `node src/main.ts ask "问题"` 在当前工作区执行单回合。src/ask.ts 读取 ANTHROPIC_MODEL 和 ANTHROPIC_API_KEY 或 ANTHROPIC_AUTH_TOKEN，支持自定义 ANTHROPIC_BASE_URL。src/anthropic.ts 使用 @anthropic-ai/sdk 1.21.0 接收流式文本和整批工具调用。发给模型的参数规范位于 src/ask.ts，新增工具时需同时更新声明与本地校验。读取和搜索回传前单独询问，编辑和命令沿用审批机制。命令子进程排除两种模型凭据。
 
 依赖变更后已执行 npm ci。tests/ask.test.ts 使用回环 HTTP 服务模拟 Messages 接口，验证批准和拒绝读取、截断流、401 脱敏及缺失配置。未使用真实凭据，云端模型与计费未实测。demo 保持独立，尚未实现持续多轮会话。
+
+## 2026-12-15 · 第 16 步
+
+`node src/main.ts chat` 复用 ask 的配置与工具，支持连续追问、/help、/clear 和 /exit。src/terminal.ts 在交互终端等待提示后输入，管道则逐行消费问题和审批回答。src/ask.ts 的 createChat 将 send 和 clear 串行化，每轮创建独立权限。src/anthropic.ts 的 createAnthropicSession 复用 SDK 客户端，按回合保存已完成和等待用户的模型消息，工具批次仅在本轮内按 ID 配对。失败回合不进入后续请求，已产生的副作用仍保留。
+
+tests/ask.test.ts 使用本地回环服务检查会话清空、断流恢复、引用块、追问及同批写入取消、跨轮调用 ID 重用和审批隔离。另在 Windows 交互终端验证 /help 与 Ctrl+C 退出码 130。未调用云端服务。历史只留在内存中，当前全量重发，尚未实现上下文预算、压缩和持久化恢复。

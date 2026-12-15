@@ -33,6 +33,14 @@ export const commands = {
       return runTerminalAsk(prompt)
     },
   },
+  chat: {
+    aliases: ['chat'],
+    description: '与配置的 Anthropic 模型连续对话，输入 /help 查看会话命令',
+    async run() {
+      const { runTerminalChat } = await import('./terminal.ts')
+      return runTerminalChat()
+    },
+  },
 } satisfies Record<string, Command>
 
 type CommandName = keyof typeof commands
@@ -67,6 +75,7 @@ export function formatHelp(): string {
 用法
   node src/main.ts [选项]
   node src/main.ts ask "你的问题"
+  node src/main.ts chat
 
 选项
 ${options.join('\n')}`

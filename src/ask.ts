@@ -63,11 +63,9 @@ interface AskOptions {
   onError: (message: string) => void
 }
 
-export async function runAsk(
-  prompt: string,
-  config: Exclude<ReturnType<typeof modelConfig>, string>,
-  options: AskOptions,
-) {
+type ModelConfig = Exclude<ReturnType<typeof modelConfig>, string>
+
+export async function createChat(config: ModelConfig, options: AskOptions) {
   const root = process.cwd()
   const { catalog, executeTool } = createToolRegistry([
     askUserTool, ...await createFileTools(root), await createCommandTool(root),
@@ -77,18 +75,47 @@ export async function runAsk(
     if (!input_schema) throw new Error('工具缺少参数声明')
     return { ...tool, input_schema }
   })
-  const { createAnthropicModel } = await import('./anthropic.ts')
-  const model = createAnthropicModel({ ...config, tools, onText: options.onText, onError: options.onError })
-  const events = await runAgentTurn({
-    turnId: randomUUID(), userMessage: prompt, model,
-    signal: options.signal, onEvent: options.onEvent,
-    reviewEdit: options.reviewEdit, reviewCommand: options.reviewCommand,
-    async executeTool(call, signal, permissions) {
-      if (['list_files', 'read_file', 'grep_files'].includes(call.name) && !await options.confirmRead(call)) {
-        return { status: 'denied', output: '用户未授权读取并回传结果' }
-      }
-      return executeTool(call, signal, permissions)
-    },
-  })
-  return replayTurn(events)
+  const { createAnthropicSession } = await import('./anthropic.ts')
+  const session = createAnthropicSession({ ...config, tools, onText: options.onText, onError: options.onError })
+  let busy = false
+
+  function ensureIdle() {
+    if (busy) throw new Error('当前回合尚未结束')
+  }
+
+  async function send(prompt: string) {
+    ensureIdle()
+    busy = true
+    try {
+      const model = session.startTurn()
+      const events = await runAgentTurn({
+        turnId: randomUUID(), userMessage: prompt, model,
+        signal: options.signal, onEvent: options.onEvent,
+        reviewEdit: options.reviewEdit, reviewCommand: options.reviewCommand,
+        async executeTool(call, signal, permissions) {
+          if (['list_files', 'read_file', 'grep_files'].includes(call.name) && !await options.confirmRead(call)) {
+            return { status: 'denied', output: '用户未授权读取并回传结果' }
+          }
+          return executeTool(call, signal, permissions)
+        },
+      })
+      const turn = replayTurn(events)
+      if (turn.status === 'completed' || turn.status === 'waiting') model.remember(events)
+      return turn
+    } finally {
+      busy = false
+    }
+  }
+
+  function clear() {
+    ensureIdle()
+    session.clear()
+  }
+
+  return { send, clear }
+}
+
+export async function runAsk(prompt: string, config: ModelConfig, options: AskOptions) {
+  const chat = await createChat(config, options)
+  return chat.send(prompt)
 }

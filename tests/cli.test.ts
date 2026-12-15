@@ -18,6 +18,8 @@ await test('参数解析可以直接传入数组，无需启动终端进程', ()
   assert.equal(parseArgs(['ask']), 'missing-prompt')
   assert.equal(parseArgs(['ask', '  ']), 'missing-prompt')
   assert.equal(parseArgs(['ask', 'a', 'b']), 'too-many')
+  assert.equal(parseArgs(['chat']), 'chat')
+  assert.equal(parseArgs(['chat', 'extra']), 'too-many')
 })
 
 function runCli(...args: string[]) {
@@ -35,6 +37,7 @@ await test('直接启动和请求帮助时显示相同用法', () => {
   assert.match(help.stdout, /CodeLite/)
   assert.match(help.stdout, /-h, --help, help/)
   assert.match(help.stdout, /-v, --version, version/)
+  assert.match(help.stdout, /\bchat\b/)
   assert.equal(help.stderr, '')
 
   for (const args of [[], ['-h'], ['help']]) {

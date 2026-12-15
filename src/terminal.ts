@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
-import { modelConfig, runAsk } from './ask.ts'
+import { createChat, modelConfig, runAsk } from './ask.ts'
 import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
 import type { TurnEvent } from './core/turn.ts'
 import { runDemo } from './demo.ts'
@@ -36,6 +36,7 @@ function createRenderer() {
   return (event: TurnEvent) => {
     switch (event.type) {
       case 'user.message':
+        tools.clear()
         return display(`任务  ${event.text}`)
       case 'assistant.progress':
         return display(`  进度  ${event.text}`)
@@ -60,15 +61,57 @@ function createRenderer() {
 }
 
 export function runTerminalDemo() {
-  return runTerminal()
+  return runTerminal('demo')
 }
 
 export function runTerminalAsk(prompt: string) {
-  return runTerminal(prompt)
+  return runTerminal('online', prompt)
 }
 
-async function runTerminal(prompt?: string): Promise<number> {
-  const config = prompt === undefined ? undefined : modelConfig(process.env)
+export function runTerminalChat() {
+  return runTerminal('online')
+}
+
+const chatHelp = '/help 查看帮助 · /clear 清空对话上下文 · /exit 退出'
+
+async function chatLoop(
+  chat: Awaited<ReturnType<typeof createChat>>,
+  readLine: (prompt: string) => Promise<string | undefined>,
+  signal: AbortSignal,
+) {
+  display('会话仅保存在内存中。每次请求会携带此前的对话和工具结果。')
+  display(chatHelp)
+  while (!signal.aborted) {
+    const line = await readLine('你  > ')
+    if (signal.aborted) return 130
+    if (line === undefined) return 0
+    const input = line.trim()
+    if (!input) continue
+    if (input === '/exit') return 0
+    if (input === '/clear') {
+      chat.clear()
+      display('已清空对话上下文，工作区文件保持现状。')
+      continue
+    }
+    if (input === '/help') {
+      display(chatHelp)
+      continue
+    }
+    if (input.startsWith('/')) {
+      display('未知命令，请输入 /help 查看会话命令。')
+      continue
+    }
+    const turn = await chat.send(line)
+    if (turn.status === 'cancelled') return 130
+    if (turn.status === 'failed') {
+      display('本轮未加入上下文，已执行的操作仍然有效。可以继续提问。')
+    }
+  }
+  return 130
+}
+
+async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<number> {
+  const config = mode === 'online' ? modelConfig(process.env) : undefined
   if (typeof config === 'string') {
     console.error(config)
     return 1
@@ -76,17 +119,43 @@ async function runTerminal(prompt?: string): Promise<number> {
   const controller = new AbortController()
   const { signal } = controller
   const cancel = () => controller.abort()
-  const lines = createInterface({ input: process.stdin, output: process.stdout, crlfDelay: Infinity, signal })
-  const answers = lines[Symbol.asyncIterator]()
+  const lines = createInterface({
+    input: process.stdin, output: process.stdout, crlfDelay: Infinity, signal, historySize: 0,
+    terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  })
+  // 管道按行消费预先给出的脚本。交互终端只接收提示出现后输入的回答。
+  const answers = lines.terminal ? undefined : lines[Symbol.asyncIterator]()
+  let closed = false
+  lines.once('close', () => { closed = true })
   lines.on('SIGINT', cancel)
   process.once('SIGINT', cancel)
 
-  async function confirm(prompt: string): Promise<'once' | 'deny'> {
-    process.stdout.write(`  ${prompt} [y/N] `)
+  async function readLine(prompt: string): Promise<string | undefined> {
+    if (signal.aborted) return
+    if (!answers) {
+      if (closed) return
+      if (lines.line) {
+        lines.write(null, { ctrl: true, name: 'e' })
+        lines.write(null, { ctrl: true, name: 'u' })
+      }
+      return new Promise(resolve => {
+        const finish = () => resolve(undefined)
+        lines.once('close', finish)
+        lines.question(prompt, answer => {
+          lines.off('close', finish)
+          resolve(answer)
+        })
+      })
+    }
+    process.stdout.write(prompt)
     const answer = await answers.next()
-    if (answer.done || !process.stdin.isTTY || signal.aborted) console.log()
-    if (signal.aborted || answer.done) return 'deny'
-    return /^(y|yes)$/i.test(answer.value.trim()) ? 'once' : 'deny'
+    console.log()
+    if (!signal.aborted && !answer.done) return answer.value
+  }
+
+  async function confirm(prompt: string): Promise<'once' | 'deny'> {
+    const answer = await readLine(`  ${prompt} [y/N] `)
+    return answer && /^(y|yes)$/i.test(answer.trim()) ? 'once' : 'deny'
   }
 
   const reviewEdit: ReviewEdit = async request => {
@@ -102,10 +171,10 @@ async function runTerminal(prompt?: string): Promise<number> {
   const render = createRenderer()
   const shared = { signal, reviewEdit, reviewCommand }
   try {
-    if (config && prompt !== undefined) {
+    if (config) {
       display(`CodeLite · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
       let streaming = false
-      const turn = await runAsk(prompt, config, {
+      const options: Parameters<typeof createChat>[1] = {
         ...shared,
         async confirmRead(call) {
           const action = plainText(`${call.name} ${JSON.stringify(call.input)}`)
@@ -125,7 +194,12 @@ async function runTerminal(prompt?: string): Promise<number> {
           }
           render(event)
         },
-      })
+      }
+      if (prompt === undefined) {
+        const chat = await createChat(config, options)
+        return await chatLoop(chat, readLine, signal)
+      }
+      const turn = await runAsk(prompt, config, options)
       if (turn.status === 'cancelled') return 130
       return turn.status === 'completed' || turn.status === 'waiting' ? 0 : 1
     }
