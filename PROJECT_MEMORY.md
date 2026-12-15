@@ -67,3 +67,9 @@ tests/search.test.ts 使用临时项目覆盖搜索范围、长行命中、截�
 src/core/approval.ts 的 createEditSession 按回合管理编辑授权。工具用 applyEdit 提交规范路径、原文、候选全文和读写回调。reviewEdit 按请求 ID 响应单次允许、本轮同文件允许或拒绝。保存前重读原文，内容变化则停止提交。
 
 tests/approval.test.ts 用内存文件验证授权范围、失效响应、内容冲突、无变化跳过和取消。另用两轮模拟调用复验 T3，第一轮只允许将“甲乙甲”改成“一乙甲”，第二轮再次询问并拒绝，内容保持“一乙甲”。没有真实文件写入工具、交互式 CLI 或审批持久化。
+
+## 2026-12-15 · 第 12 步
+
+createFileTools 新增 write_file、edit_file 和 patch_file。批量替换先在内存中依次完成，全部命中后统一审批合并差异。原文及每一步候选全文按 UTF-8 字节计均限 4 MiB。保存前重新核对原文。
+
+tests/edits.test.ts 在独立临时目录覆盖新建、覆盖、精确替换、T2 批次失败不部分写入、T3 跨轮重新审批、暂存后冲突、取消和路径边界。另验证了 BOM 与 CRLF 保留和 4 MiB 上限。审批模块新增运行时依赖 diff 9.0.0，变更锁文件后已执行 npm ci。尚未接入交互式 CLI 或审批持久化。

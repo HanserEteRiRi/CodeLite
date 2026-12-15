@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { basename } from 'node:path'
+import { createTwoFilesPatch } from 'diff'
 import type { ToolResult } from './turn.ts'
 
 export interface Edit {
@@ -8,6 +10,7 @@ export interface Edit {
 }
 
 export interface EditReview extends Edit {
+  readonly diff: string
   readonly requestId: string
   readonly turnId: string
   readonly callId: string
@@ -33,13 +36,12 @@ export function createEditSession(turnId: string, review?: ReviewEdit, signal?: 
   const closed = new AbortController()
   const stop = signal ? AbortSignal.any([signal, closed.signal]) : closed.signal
 
-  async function ask(request: EditReview) {
-    if (!review) return 'deny'
+  async function ask(request: EditReview, reviewer: ReviewEdit) {
     const interrupted = Promise.withResolvers<undefined>()
     const cancel = () => interrupted.resolve(undefined)
     stop.addEventListener('abort', cancel, { once: true })
     try {
-      const reply = await Promise.race([review(request, signal), interrupted.promise])
+      const reply = await Promise.race([reviewer(request, signal), interrupted.promise])
       if (reply?.requestId !== request.requestId) return 'deny'
       const { decision } = reply
       return decision === 'once' || decision === 'turn' ? decision : 'deny'
@@ -64,8 +66,15 @@ export function createEditSession(turnId: string, review?: ReviewEdit, signal?: 
 
       let remember = versions.has(target)
       if (!remember) {
-        const request = Object.freeze({ ...edit, turnId, callId, requestId: randomUUID() })
-        const decision = await ask(request)
+        if (!review) return denied()
+        const name = basename(target)
+        const diff = createTwoFilesPatch(
+          before === null ? '/dev/null' : 'a/' + name, 'b/' + name,
+          before ?? '', after, undefined, undefined, { context: 3, timeout: 1000 },
+        )
+        if (diff === undefined) return { status: 'error', output: '生成差异预览超时，未写入' }
+        const request = Object.freeze({ ...edit, diff, turnId, callId, requestId: randomUUID() })
+        const decision = await ask(request, review)
         signal?.throwIfAborted()
         if (closed.signal.aborted || decision === 'deny') return denied()
         remember = decision === 'turn'
