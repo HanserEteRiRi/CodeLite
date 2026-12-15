@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline'
-import { deleteSession, listSessions, renameSession } from './session-store.ts'
+import { deleteSession, listSessions, readSessionTranscript, renameSession } from './session-store.ts'
 
 type Entry = Awaited<ReturnType<typeof listSessions>>['sessions'][number]
 
@@ -40,6 +40,11 @@ async function confirmDelete(entry: Entry) {
 export async function runSessions(action = 'list', id?: string, title?: string) {
   const options = { workspace: process.cwd() }
   try {
+    if (action === 'show' && id) {
+      const transcript = await readSessionTranscript(options, id)
+      console.log(`会话转录  ${id}  ·  只读\n\n${transcript}`)
+      return 0
+    }
     if (action === 'rename' && id && title) {
       await renameSession(options, id, title)
       console.log('已重命名。')
@@ -51,7 +56,7 @@ export async function runSessions(action = 'list', id?: string, title?: string) 
       else {
         console.log('更新时间  ·  会话 ID  ·  标题')
         for (const entry of sessions) console.log(formatSession(entry))
-        console.log('用 chat --resume-title "标题" 继续，同名时用 chat --resume <ID>。')
+        console.log('用 sessions show <ID> 查看记录。用 chat --resume-title "标题" 继续，同名时用 chat --resume <ID>。')
       }
       return 0
     }
@@ -68,6 +73,10 @@ export async function runSessions(action = 'list', id?: string, title?: string) 
     console.log('已删除这份本机会话。')
     return 0
   } catch {
+    if (action === 'show') {
+      console.error('无法查看会话，请核对当前工作区、完整 ID 和日志完整性。')
+      return 1
+    }
     const reason = action === 'rename' ? '请核对完整 ID，标题须为 1 至 60 个字符且不能含控制字符。'
       : '请检查文件权限或会话是否已变化。'
     console.error('会话管理失败。' + reason)

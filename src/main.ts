@@ -4,7 +4,7 @@ const args = process.argv.slice(2)
 const result = parseArgs(args)
 
 if (result === 'invalid-sessions') {
-  console.error('请使用 sessions、sessions rename <ID> "新标题" 或 sessions delete <ID>。')
+  console.error('请使用 sessions、sessions show <ID>、sessions rename <ID> "新标题" 或 sessions delete <ID>。')
   process.exitCode = 1
 } else if (result === 'missing-session') {
   console.error('请使用 chat --resume <ID> 或 chat --resume-title "标题" 指定要恢复的会话。')

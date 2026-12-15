@@ -6,7 +6,7 @@ import { DEFAULT_CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, type ContextBudget, type Tok
 import { createResultProjection } from './core/result-budget.ts'
 import { createToolRegistry } from './core/tools.ts'
 import { replayTurn, type ToolCall, type TurnEvent } from './core/turn.ts'
-import { openSessionLog } from './session-store.ts'
+import { openSessionLog, type SessionEventType } from './session-store.ts'
 import { askUserTool } from './tools/ask-user.ts'
 import { createCommandTool } from './tools/command.ts'
 import { createFileTools } from './tools/files.ts'
@@ -107,10 +107,11 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
   }, log?.restored)
   let busy = false
 
-  async function persist(type: 'begin' | 'turn' | 'summary' | 'clear') {
+  async function persist(type: SessionEventType, metadata?: object) {
     if (!log) return
     try {
-      await log.append(type, type === 'begin' ? undefined : session.checkpoint())
+      if (type === 'begin' || type === 'stopped') await log.append(type, metadata)
+      else await log.append(type, { ...session.checkpoint(), ...metadata })
     } catch (error) {
       options.onError('会话写入失败，将停止对话。请核对工作区，已执行的操作不会自动撤销。')
       throw error
@@ -164,9 +165,18 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
       })
       const turn = replayTurn(events)
       if (turn.status === 'completed' || turn.status === 'waiting') {
-        model.remember(await project(events))
-        await persist('turn')
+        const boundaries = model.remember(await project(events))
+        await persist('turn', {
+          ...boundaries,
+          toolStatuses: turn.tools.map(({ call, status }) => ({ id: call.id, status })),
+        })
         remembered = true
+      } else if (turn.status === 'failed' || turn.status === 'cancelled') {
+        // 失败回合只记执行状态，不保存未提交的提问、草稿、参数或工具输出。
+        await persist('stopped', {
+          status: turn.status, reason: turn.reason,
+          tools: turn.tools.map(({ call, status }) => ({ id: call.id, name: call.name, status })),
+        })
       }
       return turn
     } finally {

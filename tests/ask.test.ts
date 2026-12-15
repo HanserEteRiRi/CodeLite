@@ -703,3 +703,70 @@ await test('离线管理不需要模型配置，拒绝、空输入和 EOF 均保
   assert.ok(after.output.includes(other.id))
   assert.equal(after.requests.length, 0)
 })
+
+await test('sessions show 只读展示写入、拒绝和失败回合，查看后仍能从检查点继续', async t => {
+  const run = await fixture(t, 'normal', [
+    { text: '写入文件', calls: [{ id: toolId, name: 'write_file', input: { path: 'test.txt', content: '旧值' } }] },
+    { text: '写入完毕' }, read('note.txt'), { text: '读取未获授权' },
+    read('note.txt'), { text: '流中的草稿', truncated: true }, { text: '接着聊' },
+  ])
+  const saved = await run('请创建文件\ny\n试读\nn\n再读\ny\n/exit\n', 'chat', '--save')
+  assert.equal(saved.code, 0, saved.output)
+  const id = sessionId(saved.output)
+  const file = join(saved.cwd, 'test.txt')
+  assert.equal(await readFile(file, 'utf8'), '旧值')
+  await writeFile(file, '用户后来的修改')
+  const shown = await run('y\n', 'sessions', 'show', id)
+  assert.equal(shown.code, 0, shown.output)
+  assert.equal(shown.requests.length, 6)
+  assert.match(shown.output, /请创建文件.*write_file.*成功.*写入完毕.*试读.*read_file.*拒绝/s)
+  assert.match(shown.output, /回合失败/)
+  assert.match(shown.output, /read_file.*成功/s)
+  assert.doesNotMatch(shown.output, /流中的草稿|允许本次修改|requestId|仅在临时文件里的内容/)
+  assert.equal(await readFile(file, 'utf8'), '用户后来的修改')
+  const next = await run('继续\n', 'chat', '--resume', id)
+  assert.equal(next.code, 0, next.output)
+  const messages = JSON.stringify(next.requests[6]?.messages)
+  assert.match(messages, /写入完毕.*读取未获授权.*继续/)
+  assert.doesNotMatch(messages, /toolStatuses|再读|草稿|回合失败/)
+})
+
+await test('sessions show 无需密钥，损坏时不输出部分转录或原始异常', async t => {
+  const run = await fixture(t, 'missing', [])
+  const { temp, cwd } = await run('', 'sessions')
+  const root = join(temp, '.code-lite', 'sessions')
+  const log = await openSessionLog({ workspace: cwd, root, model, baseURL: 'https://offline.invalid' })
+  await log.append('begin')
+  await log.append('turn', { messages: [
+    { role: 'user', content: '本机提问' }, { role: 'assistant', content: '本机回答' },
+  ] })
+  const shown = await run('', 'sessions', 'show', log.id)
+  assert.equal(shown.code, 0, shown.output)
+  assert.match(shown.output, /本机提问.*本机回答/s)
+  const [directory] = await readdir(root)
+  assert.ok(directory)
+  const path = join(root, directory, log.id + '.jsonl')
+  await writeFile(path, '错误内容\n', { flag: 'a' })
+  const broken = await run('', 'sessions', 'show', log.id)
+  assert.equal(broken.code, 1)
+  assert.doesNotMatch(broken.output, /本机提问|本机回答|错误内容|SyntaxError/)
+  assert.equal(broken.requests.length, 0)
+})
+
+await test('sessions show 展示自动摘要和裁剪边界，不重复旧回合', async t => {
+  const compact = await fixture(t, 'normal', [...earlier, summary, { text: '最后回答' }], undefined, true)
+  const saved = await compact(fourTurns + '请继续\n', 'chat', '--save')
+  const shown = await compact('', 'sessions', 'show', sessionId(saved.output))
+  assert.match(shown.output, /最初目标.*第四问.*已检查入口.*请继续.*最后回答/s)
+  assert.equal(shown.output.split('最初目标').length, 2)
+  assert.equal(shown.requests.length, 6)
+
+  const { input, replies } = longChat()
+  replies[9]!.usage = usageFor(119803)
+  const snip = await fixture(t, 'normal', [...replies, { text: '裁剪后回答' }])
+  const original = await snip(input + '新问题\n/clear\n', 'chat', '--save')
+  const view = await snip('', 'sessions', 'show', sessionId(original.output))
+  assert.match(view.output, /旧问一.*裁剪上下文.*新问题.*裁剪后回答.*清空/s)
+  assert.equal(view.output.split('旧问一').length, 2)
+  assert.equal(view.requests.length, 11)
+})

@@ -336,6 +336,7 @@ function modelForTurn(client: Anthropic, options: AnthropicOptions, history: His
       history.snipBoundary = snipBoundary
       history.calibration = calibration
       if (summarySaved) options.onSummary?.(`已采用历史摘要，预计节省 ${summarySaved} 个 Token。`)
+      return { summarized: summarySaved > 0, snipped }
     },
     async respond(messages: readonly ModelMessage[], signal?: AbortSignal) {
       signal?.throwIfAborted()

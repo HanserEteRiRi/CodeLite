@@ -139,3 +139,7 @@ GitHub About 和 package.json 使用相同项目简介。仓库使用 MIT 许可
 ## 2026-12-16 · 第 23 步
 
 src/session-commands.ts 提供离线 sessions 列表、rename 和 delete。chat --resume-title 先查找唯一标题再按 ID 恢复，保存模式下可用 /rename。src/session-store.ts 校验工作区日志并独立存放 .title，自定义标题不进入模型上下文。删除有确认和变化检查，无跨进程锁。当前列表逐份扫描日志，不清理旧会话。
+
+## 2026-12-16 · 第 24 步
+
+sessions show <ID> 离线只读回放。src/session-store.ts 逐条校验，src/transcript.ts 按回合提取新增内容，保留摘要、清空及中断标记。src/ask.ts 的 turn 附加本轮工具状态和上下文变动标志，stopped 仅记录失败或取消信息，不替代恢复用检查点。旧日志只能区分成功与未成功。查看本机历史时注意 /clear 前的内容仍可见。

@@ -3,6 +3,7 @@ import type { BigIntStats } from 'node:fs'
 import { constants, lstat, mkdir, open, readdir, realpath, rename, unlink, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { createTranscript } from './transcript.ts'
 
 interface WorkspaceOptions {
   workspace: string
@@ -15,16 +16,17 @@ interface SessionOptions extends WorkspaceOptions {
   resume?: string
 }
 
-type EventType = 'begin' | 'turn' | 'summary' | 'clear'
+export type SessionEventType = 'begin' | 'turn' | 'summary' | 'clear' | 'stopped'
+type VisitRecord = (type: SessionEventType, checkpoint?: unknown) => void
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 const normalize = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path
 
-function record(id: string, sequence: number, type: EventType, checkpoint?: unknown) {
+function record(id: string, sequence: number, type: SessionEventType, checkpoint?: unknown) {
   if (type === 'begin') {
     if (checkpoint !== undefined) throw new Error('开始记录不能带快照')
-  } else if (!['turn', 'summary', 'clear'].includes(type) ||
+  } else if (!['turn', 'summary', 'clear', 'stopped'].includes(type) ||
       !checkpoint || typeof checkpoint !== 'object' || Array.isArray(checkpoint)) {
     throw new Error('无效的会话记录')
   }
@@ -71,7 +73,9 @@ async function openExisting(path: string, flags: number) {
 }
 
 // 只解析以换行结束的记录。崩溃时末尾可能只写入了半个 UTF-8 字符。
-async function restore(file: FileHandle, id: string, workspace: string, expectedFingerprint?: string) {
+async function restore(
+  file: FileHandle, id: string, workspace: string, expectedFingerprint?: string, visit?: VisitRecord,
+) {
   let restored: unknown
   let interrupted = false
   let first = true
@@ -90,14 +94,17 @@ async function restore(file: FileHandle, id: string, workspace: string, expected
         first = false
         continue
       }
-      const { type, checkpoint } = JSON.parse(line) as { type: EventType, checkpoint?: unknown }
+      const { type, checkpoint } = JSON.parse(line) as { type: SessionEventType, checkpoint?: unknown }
       if (record(id, ++sequence, type, checkpoint) !== line + '\n') throw new Error('会话记录损坏')
-      interrupted = type === 'begin'
+      visit?.(type, checkpoint)
+      // 停止记录仅用于转录。续聊仍从最近一次完整提交开始。
+      interrupted = type === 'begin' || type === 'stopped'
       if (!interrupted) restored = checkpoint
     }
   }
   if (first) throw new Error('会话缺少有效文件头')
-  return { restored, interrupted: interrupted || pending.length > 0 }
+  const truncated = pending.length > 0
+  return { restored, interrupted: interrupted || truncated, truncated }
 }
 
 function storageError(): never {
@@ -137,7 +144,7 @@ async function start(options: SessionOptions) {
     await file.close()
   }
 
-  async function append(type: EventType, checkpoint?: unknown) {
+  async function append(type: SessionEventType, checkpoint?: unknown) {
     const line = record(id, sequence + 1, type, checkpoint)
     if (normalize(await realpath(directory)) !== normalize(directory)) throw new Error('会话目录已变化')
     const out = await openExisting(path, constants.O_WRONLY | constants.O_APPEND)
@@ -153,7 +160,7 @@ async function start(options: SessionOptions) {
   }
   return {
     id, restored, interrupted,
-    append: (type: EventType, checkpoint?: unknown) => append(type, checkpoint).catch(storageError),
+    append: (type: SessionEventType, checkpoint?: unknown) => append(type, checkpoint).catch(storageError),
   }
 }
 
@@ -200,20 +207,22 @@ async function readTitle(path: string) {
   }
 }
 
-async function inspectSession({ workspace, directory }: Awaited<ReturnType<typeof location>>, id: string) {
+async function inspectSession(
+  { workspace, directory }: Awaited<ReturnType<typeof location>>, id: string, visit?: VisitRecord,
+) {
   if (!uuid.test(id)) throw new Error('会话 ID 无效')
   const path = join(directory, id + '.jsonl')
   const titlePath = join(directory, id + '.title')
   const file = await openExisting(path, constants.O_RDONLY)
   try {
-    const { restored, interrupted } = await restore(file, id, workspace)
+    const { restored, interrupted, truncated } = await restore(file, id, workspace, undefined, visit)
     const title = await readTitle(titlePath)
     const info = await file.stat({ bigint: true })
     const current = await lstat(path, { bigint: true })
     if (current.dev !== info.dev || current.ino !== info.ino || current.nlink !== 1n ||
         normalize(await realpath(directory)) !== normalize(directory)) throw new Error('会话文件已替换')
     const entry = { id, title: title ?? defaultTitle(restored), updatedAt: Number(info.mtimeNs) / 1e6, interrupted }
-    return { entry, path, titlePath, hasTitle: title !== undefined }
+    return { entry, path, titlePath, hasTitle: title !== undefined, truncated }
   } finally {
     await file.close()
   }
@@ -240,6 +249,17 @@ async function catalog(options: WorkspaceOptions) {
 
 export async function listSessions(options: WorkspaceOptions) {
   return catalog(options).catch(storageError)
+}
+
+// 仅读取指定日志。所有完整行和文件身份校验通过后才将转录交给终端。
+export async function readSessionTranscript(options: WorkspaceOptions, id: string): Promise<string> {
+  try {
+    const transcript = createTranscript()
+    const { truncated } = await inspectSession(await location(options, false), id, transcript.accept)
+    return transcript.finish(truncated)
+  } catch {
+    storageError()
+  }
 }
 
 // 标题独立于日志序号，原子替换时不干扰正在追加的回合。

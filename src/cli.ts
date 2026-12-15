@@ -78,7 +78,7 @@ export function parseArgs(args: string[]): ParseResult {
   if (arg === 'sessions') {
     if (args.length === 1 || (args[1] === 'list' && args.length === 2)) return 'sessions'
     if (args[1] === 'rename' && args.length === 4 && args[2] && args[3]?.trim()) return 'sessions'
-    if (args[1] === 'delete' && args.length === 3 && args[2]) return 'sessions'
+    if ((args[1] === 'show' || args[1] === 'delete') && args.length === 3 && args[2]) return 'sessions'
     return 'invalid-sessions'
   }
   if (aliases.get(arg) === 'ask') {
@@ -104,6 +104,7 @@ export function formatHelp(): string {
   node src/main.ts chat --resume <ID>   从已保存的会话继续，另存为新会话
   node src/main.ts chat --resume-title "标题"   从唯一匹配的标题继续
   node src/main.ts sessions [list]
+  node src/main.ts sessions show <ID>      离线查看对话和工具结果
   node src/main.ts sessions rename <ID> "新标题"
   node src/main.ts sessions delete <ID>    确认后删除本机会话
 
