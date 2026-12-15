@@ -73,7 +73,7 @@ export function runTerminalChat() {
   return runTerminal('online')
 }
 
-const chatHelp = '/help 查看帮助 · /context 查看上下文预算 · /clear 清空对话上下文 · /exit 退出'
+const chatHelp = '/help 查看帮助 · /context 查看预算 · /compact 请求模型摘要（可能计费） · /clear 清空对话 · /exit 退出'
 
 function showContext({ input, limit, source }: ContextBudget) {
   const method = source === 'estimate' ? '本地估算' : '按服务用量校准'
@@ -97,6 +97,15 @@ async function chatLoop(
     if (input === '/exit') return 0
     if (input === '/context') {
       showContext(chat.context())
+      continue
+    }
+    if (input === '/compact') {
+      try {
+        display(await chat.compact())
+      } catch (error) {
+        if (signal.aborted) return 130
+        throw error
+      }
       continue
     }
     if (input === '/clear') {
@@ -218,6 +227,7 @@ async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<nu
         onSnip(count, savedTokens) {
           display(`  历史裁剪  本次请求省略了 ${count} 条早期消息，预计节省 ${savedTokens} 个 Token。`)
         },
+        onSummary: display,
         onEvent(event) {
           const alreadyShown = streaming && event.type === 'assistant.final'
           if (streaming) console.log()
@@ -230,6 +240,7 @@ async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<nu
         },
       }
       if (prompt === undefined) {
+        if (config.autoCompact) display('自动摘要已开启，输入预算达到 85% 时可能额外请求一次模型并产生费用。')
         const chat = await createChat(config, options)
         try {
           return await chatLoop(chat, readLine, signal)

@@ -123,3 +123,9 @@ src/core/tools.ts 收集工具的 compactable 声明，不向服务发送本地�
 README.md 面向使用者，分步教程和开发检查已移到 docs/development.md。每次提交都要在 docs/changes/ 单独记录。src/snip.ts 选择连续完整旧回合，src/anthropic.ts 在输入占用达到 70% 时尝试裁剪，要求至少 6 条消息且预计净省 2000 Token。裁剪同步调整本轮起点和已发送边界，更新系统提示并废弃旧校准。失败时沿用上次已提交的历史。
 
 tests/snip.test.ts 和 tests/ask.test.ts 使用合成对话及本地服务覆盖候选选择、保护规则、收益门槛、工具续接和断流回退。裁剪依赖结构与错误关键词，无法判断所有早期信息的重要程度。目前没有摘要和跨进程恢复。
+
+## 2026-12-16 · 第 21 步
+
+chat 新增 /compact。CODELITE_AUTO_COMPACT=1 开启自动摘要，默认关闭。src/summary.ts 选择完整回合、投影旧消息并校验摘要。src/anthropic.ts 复用流校验逻辑，发起无工具摘要请求，保留首条任务及至少 6 条近期消息。新摘要归入助手角色。摘要用量不校准主会话，自动模式先试算后提交，失败 3 次暂停。
+
+tests/summary.test.ts 与 tests/ask.test.ts 覆盖边界、工具配对、过长或无效摘要、断流回滚、预算和连续失败。使用本地模拟服务，摘要语义质量和真实费用未实测。会话仍只在进程内有效。

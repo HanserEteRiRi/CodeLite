@@ -69,7 +69,7 @@ interface RequestBody {
 type Mode = 'normal' | 'unauthorized' | 'missing' | 'truncated'
 type Step = Reply | ((request: RequestBody) => Reply)
 
-async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: Step[], window?: string) {
+async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: Step[], window?: string, autoCompact = false) {
   const cwd = await mkdtemp(join(tmpdir(), 'codelite-ask-'))
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const temp = await mkdtemp(join(tmpdir(), 'codelite-ask-temp-'))
@@ -115,6 +115,7 @@ async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: 
       ANTHROPIC_API_KEY: mode === 'missing' ? '' : apiKey,
       ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_MODEL: mode === 'missing' ? '' : model,
       CODELITE_CONTEXT_WINDOW: window,
+      CODELITE_AUTO_COMPACT: autoCompact ? '1' : undefined,
     },
   })
   let output = ''
@@ -176,8 +177,8 @@ await test('ask 缺少配置时给出提示，不发起请求', async t => {
   assert.equal(requests.length, 0)
 })
 
-async function chat(t: TestContext, input: string, script: Step[]) {
-  const result = await ask(t, input, 'normal', script)
+async function chat(t: TestContext, input: string, script: Step[], autoCompact = false) {
+  const result = await ask(t, input, 'normal', script, undefined, autoCompact)
   assert.equal(result.code, 0, result.output)
   assert.equal(result.requests.length, script.length, result.output)
   return result
@@ -489,4 +490,91 @@ await test('chat 扣除系统提示成本后节省不足 2000 Token 时保留原
   assert.equal(candidate[0]?.content, '旧问一')
   assert.equal(requests[10]?.system, requests[0]?.system)
   assert.doesNotMatch(output, /历史裁剪/)
+})
+
+const summary = { text: '<summary>已检查入口，等待验证。</summary>', usage: usageFor(98765) }
+
+await test('chat 手动摘要禁用工具，保留首条任务和最近六条，重复压缩不额外请求', async t => {
+  const { input, replies } = longChat()
+  const { requests, output } = await chat(t, '/compact\n' + input + '/compact\n/context\n/compact\n继续\n', [
+    ...replies, summary, { text: '继续验证' },
+  ])
+  const task = requests[10]!
+  assert.equal(task.tools, undefined)
+  assert.equal(task.max_tokens, 2048)
+  assert.match(task.system, /整理/)
+  assert.match(JSON.stringify(task.messages), /旧问一/)
+  assert.doesNotMatch(JSON.stringify(task.messages), /回复九|继续|\/compact/)
+  const next = requests[11]!
+  assert.equal(next.tools.length, 9)
+  assert.equal(next.messages.length, 9)
+  assert.deepEqual(next.messages[0], { role: 'user', content: '首轮目标' })
+  assert.deepEqual(next.messages[1], { role: 'assistant', content: '历史摘要\n已检查入口，等待验证。' })
+  assert.deepEqual(next.messages.slice(2, 7), requests[9]!.messages.slice(-5))
+  assert.match(JSON.stringify(next.messages[7]), /回复九/)
+  assert.equal(next.messages[8]?.content, '继续')
+  assert.match(output, /摘要用量.*98765.*预计节省.*本地估算/s)
+  assert.doesNotMatch(output, /<summary>/)
+})
+
+await test('chat 拒绝执行摘要中的工具，断流、空白和膨胀的摘要均保留原历史', async t => {
+  const { input, replies } = longChat()
+  const { requests, output } = await chat(t, input + '/compact\n'.repeat(4) + '继续\n', [
+    ...replies, read('note.txt'), { text: '断流草稿', truncated: true },
+    { text: '  ' }, { text: '冗长'.repeat(3000) }, { text: '继续原任务' },
+  ])
+  for (const current of requests.slice(10, 14)) {
+    assert.equal(current.tools, undefined)
+    assert.deepEqual(current.messages, requests[10]!.messages)
+  }
+  assert.equal(requests[14]?.messages.length, 21)
+  assert.match(JSON.stringify(requests[14]?.messages), /旧问一/)
+  assert.equal(output.split('保留原有历史').length, 5)
+  assert.doesNotMatch(output, /允许 read_file|断流草稿|冗长/)
+})
+
+const fourTurns = '最初目标\n第二问\n第三问\n第四问\n'
+const high = { text: '回答', usage: usageFor(105000) }
+const earlier = [{ text: '过往内容'.repeat(300) }, { text: '二' }, { text: '三' }, high]
+
+await test('chat 自动摘要需显式开启，主请求断流不会提交候选，下一回合仍可摘要和读取', async t => {
+  const normal = await chat(t, fourTurns + '继续\n', [...earlier, { text: '回答' }])
+  assert.match(JSON.stringify(normal.requests[4]?.messages), /过往内容/)
+  const { output, requests } = await chat(t, fourTurns + '当前问题\n重试\ny\n追问\n', [
+    ...earlier, summary, { text: '中断', truncated: true }, summary, read('note.txt'),
+    { text: '已读取' }, { text: '再回答' },
+  ], true)
+  assert.deepEqual(requests[4]?.messages, requests[6]?.messages)
+  assert.doesNotMatch(JSON.stringify(requests[4]), /当前问题/)
+  assert.equal(requests[5]?.messages.at(-1)?.content, '当前问题')
+  assert.doesNotMatch(JSON.stringify(requests[7]), /当前问题|中断/)
+  assert.match(JSON.stringify(requests[8]?.messages.at(-1)), new RegExp(marker))
+  assert.match(JSON.stringify(requests[9]?.messages[1]), /已检查入口/)
+  assert.equal(output.split('已采用历史摘要').length, 2)
+})
+
+await test('chat 连续三次无效摘要后暂停自动请求，手动成功后恢复', async t => {
+  const invalid = { text: '<draft>草稿</draft>' }
+  const { requests, output } = await chat(t, fourTurns + '甲\n乙\n丙\n丁\n/compact\n戊\n己\n', [
+    ...earlier, invalid, high, invalid, high, invalid, high, high, summary, high, summary, { text: '完成' },
+  ], true)
+  assert.match(output, /自动摘要已暂停/)
+  assert.ok(requests[10]?.tools.length)
+  assert.equal(requests[11]?.tools, undefined)
+  assert.equal(requests[13]?.tools, undefined)
+  assert.match(JSON.stringify(requests[13]?.messages), /已检查入口/)
+})
+
+await test('chat 摘要请求超限时不发出，近期消息仍超限时不应用摘要', async t => {
+  const input = fourTurns + '/compact\n/context\n'
+  const before = await ask(t, input, 'normal', [
+    { text: '原文'.repeat(6000) }, { text: '二' }, { text: '三' }, { text: '四' },
+  ], '12000')
+  assert.equal(before.requests.length, 4)
+  assert.match(before.output, /摘要请求本身超过上下文窗口/)
+  const after = await ask(t, input, 'normal', [
+    { text: '早期信息'.repeat(200) }, { text: '保留内容'.repeat(1000) }, { text: '三' }, { text: '四' }, summary,
+  ], '12000')
+  assert.equal(after.requests.length, 5)
+  assert.match(after.output, /仍超出预算.*保留原有历史.*按服务用量校准/s)
 })

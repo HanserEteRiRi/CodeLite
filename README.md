@@ -50,11 +50,18 @@ node $codeLite chat
 |---|---|
 | `/help` | 显示会话命令 |
 | `/context` | 在本地查看预计输入用量和剩余空间 |
+| `/compact` | 请求模型将较早的对话整理成摘要，可能产生额外费用 |
 | `/clear` | 清空对话和暂存结果，保留已经写入的文件 |
 | `/exit` | 退出会话 |
 | Ctrl+C | 中断当前操作并退出 |
 
 在 CodeLite 目录运行 `node src/main.ts --help` 可查看全部启动命令。
+
+### 长对话如何继续
+
+先用 `/context` 查看剩余空间。想保留任务进度时可输入 `/compact`。CodeLite 会保留最初的问题和最近至少 6 条消息，将更早的完整回合交给当前模型整理。没有可整理的旧回合时不会发出请求。
+
+摘要可能遗漏细节，重要要求请再确认一次。摘要仅在当前会话中生效，退出后无法恢复。自动摘要默认关闭。
 
 ## 审批与数据
 
@@ -71,5 +78,6 @@ node $codeLite chat
 | `ANTHROPIC_AUTH_TOKEN` | 使用 Bearer 令牌认证。与 API 密钥同时设置时优先使用令牌 |
 | `ANTHROPIC_BASE_URL` | 默认使用 `https://api.anthropic.com`。自定义地址需可信并支持 Messages 流式协议，仅本机回环地址允许 HTTP |
 | `CODELITE_CONTEXT_WINDOW` | 默认按 128000 个 Token 估算窗口，预留 8192 个用于输出。请按模型能力设置大于 8192 的整数 |
+| `CODELITE_AUTO_COMPACT` | 设为 `1` 启用自动摘要。可用输入预算至少为 20000 个 Token 且新回合开始时占用达到 85% 才会尝试。每次可额外调用一次模型，连续失败 3 次后暂停 |
 
 [开发指南](docs/development.md) · [变更日志](docs/changes/)

@@ -49,8 +49,9 @@ export function contextBudget(
   request: { system: string, tools: readonly unknown[], messages: readonly unknown[] },
   contextWindow = DEFAULT_CONTEXT_WINDOW,
   calibration?: Calibration,
+  outputReserve = MAX_OUTPUT_TOKENS,
 ): ContextBudget {
-  const limit = contextWindow - MAX_OUTPUT_TOKENS
+  const limit = contextWindow - outputReserve
   if (calibration && count(calibration.messageCount) && calibration.messageCount <= request.messages.length) {
     const { messageCount, usage } = calibration
     const extra = request.messages.slice(messageCount)

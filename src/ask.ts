@@ -32,7 +32,8 @@ export function modelConfig(env: NodeJS.ProcessEnv) {
   if (!/^\d+$/.test(window) || !Number.isSafeInteger(contextWindow) || contextWindow <= MAX_OUTPUT_TOKENS) {
     return `CODELITE_CONTEXT_WINDOW 必须是大于 ${MAX_OUTPUT_TOKENS} 的十进制安全整数。`
   }
-  return { model, baseURL, contextWindow, ...(authToken ? { authToken } : { apiKey: credential }) }
+  const autoCompact = env.CODELITE_AUTO_COMPACT?.trim() === '1'
+  return { model, baseURL, contextWindow, autoCompact, ...(authToken ? { authToken } : { apiKey: credential }) }
 }
 
 // 协议声明只用于指导模型组织参数，执行前仍由每个工具自身校验。
@@ -75,6 +76,7 @@ interface AskOptions {
   onPreview?: (bytes: number, saved: boolean) => void
   onCompact?: (count: number, savedBytes: number) => void
   onSnip?: (count: number, savedTokens: number) => void
+  onSummary?: (message: string) => void
 }
 
 type ModelConfig = Exclude<ReturnType<typeof modelConfig>, string>
@@ -95,6 +97,7 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
     ...config, tools, compactableTools, onText: options.onText, onError: options.onError,
     onCompact: (count, savedBytes) => options.onCompact?.(count, savedBytes),
     onSnip: (count, savedTokens) => options.onSnip?.(count, savedTokens),
+    onSummary: message => options.onSummary?.(message),
     onBudget: budget => options.onBudget?.(budget),
     onUsage: usage => options.onUsage?.(usage),
   })
@@ -167,7 +170,17 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
     }
   }
 
-  return { send, clear, context: () => session.context() }
+  async function compact() {
+    ensureIdle()
+    busy = true
+    try {
+      return await session.compact(options.signal)
+    } finally {
+      busy = false
+    }
+  }
+
+  return { send, clear, compact, context: () => session.context() }
 }
 
 export async function runAsk(prompt: string, config: ModelConfig, options: AskOptions) {
