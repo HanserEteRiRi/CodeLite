@@ -7,8 +7,9 @@ import { parseArgs } from '../src/cli.ts'
 
 const entry = fileURLToPath(new URL('../src/main.ts', import.meta.url))
 
-test('参数解析可以直接传入数组，无需启动终端进程', () => {
+await test('参数解析可以直接传入数组，无需启动终端进程', () => {
   assert.equal(parseArgs([]), 'help')
+  assert.equal(parseArgs(['']), 'unknown')
   assert.equal(parseArgs(['-h']), 'help')
   assert.equal(parseArgs(['--version']), 'version')
   assert.equal(parseArgs(['--oops']), 'unknown')
@@ -24,7 +25,7 @@ function runCli(...args: string[]) {
   return result
 }
 
-test('直接启动和请求帮助时显示相同用法', () => {
+await test('直接启动和请求帮助时显示相同用法', () => {
   const help = runCli('--help')
   assert.equal(help.status, 0)
   assert.match(help.stdout, /CodeLite/)
@@ -39,7 +40,7 @@ test('直接启动和请求帮助时显示相同用法', () => {
   }
 })
 
-test('所有版本命令都输出 package.json 中的版本号', () => {
+await test('所有版本命令都输出 package.json 中的版本号', () => {
   for (const alias of ['--version', '-v', 'version']) {
     const result = runCli(alias)
     assert.equal(result.status, 0)
@@ -48,14 +49,14 @@ test('所有版本命令都输出 package.json 中的版本号', () => {
   }
 })
 
-test('版本命令不接受额外参数', () => {
+await test('版本命令不接受额外参数', () => {
   const result = runCli('--version', 'extra')
   assert.equal(result.status, 1)
   assert.equal(result.stdout, '')
   assert.match(result.stderr, /参数过多/)
 })
 
-test('输入未知参数时提示如何查看帮助，并返回失败状态', () => {
+await test('输入未知参数时提示如何查看帮助，并返回失败状态', () => {
   const result = runCli('--oops')
   assert.equal(result.status, 1)
   assert.equal(result.stdout, '')
@@ -63,7 +64,7 @@ test('输入未知参数时提示如何查看帮助，并返回失败状态', ()
   assert.match(result.stderr, /--help/)
 })
 
-test('帮助命令后多写参数时，单独提示参数过多', () => {
+await test('帮助命令后多写参数时，单独提示参数过多', () => {
   const result = runCli('--help', 'extra')
   assert.equal(result.status, 1)
   assert.equal(result.stdout, '')

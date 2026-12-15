@@ -31,9 +31,10 @@ for (const name of Object.keys(commands) as CommandName[]) {
 }
 
 export function parseArgs(args: string[]): ParseResult {
-  if (args.length === 0) return 'help'
   if (args.length > 1) return 'too-many'
-  return aliases.get(args[0]) ?? 'unknown'
+  const [arg] = args
+  if (arg === undefined) return 'help'
+  return aliases.get(arg) ?? 'unknown'
 }
 
 export function formatHelp(): string {

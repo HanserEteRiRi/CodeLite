@@ -2,9 +2,26 @@
 
 CodeLite 是一个逐步重建的终端编程助手。当前支持查看帮助、查询版本和报告参数错误。
 
+## 开发与验证
+
+推荐 Node.js 26 LTS，兼容 Node.js 24。CLI 本身无需安装依赖。完整开发检查需要先用 npm 安装锁文件中的依赖。
+
+```powershell
+npm ci
+npm run check
+```
+
+统一检查依次执行静态类型检查、ESLint 和自动化测试。任一步失败即停止。已安装依赖时，`node --run check` 也可以执行同一套检查。
+
+| 单独执行 | 检查范围 |
+|---|---|
+| `npm run typecheck` | 严格检查源码和测试，限制为 Node.js 可直接运行的 TypeScript 语法，不生成 JavaScript 文件 |
+| `npm run lint` | 按类型信息检查源码和测试，包含遗漏处理的 Promise，警告也会使检查失败 |
+| `npm test` | 自动运行 tests 目录及子目录中的所有 `*.test.ts` |
+
 ## 第 1 步 · 从终端启动程序
 
-在项目根目录使用 Node.js 24 运行以下命令，无需安装依赖。
+在项目根目录运行以下命令，无需安装依赖。
 
 ```powershell
 node src/main.ts --help
