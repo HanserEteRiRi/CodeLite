@@ -31,3 +31,9 @@ Node.js 24.22.3 下 `node --test tests/cli.test.ts` 共 6 项通过。尚未配�
 src/core/turn.ts 定义单回合事件 TurnEvent 和快照 TurnSnapshot。replayTurn 读取内存中的事件，按调用 ID 匹配工具结果，保留请求顺序。缺失结果保持 unresolved，收到明确结果后才允许最终答复或提问。失败或取消可中断回合。提问结束当前回合，用户回答开启下一回合。
 
 tests/turn.test.ts 覆盖直接答复、乱序结果、缺失结果、提问、失败与取消、非法记录。含 CLI 共 12 项测试。CLI 行为未变，暂未执行工具、接入模型或持久化。下一步建议先定义模型接口，用预设回复验证对话流程。
+
+## 2026-12-15 · 第 6 步
+
+src/core/model.ts 的 requestModelStep 根据回合历史请求一次模型回复，只返回新增事件。模型消息保留来源和顺序，省略 turnId。src/core/mock-model.ts 的 createMockModel 按脚本提供离线回复。
+
+tests/model.test.ts 覆盖进度、批量调用、乱序成功与失败结果、答复、追问、请求拦截、取消、脚本耗尽和非法回复。工具结果由测试提供。尚未接入真实模型、工具执行、自动循环或 CLI。
