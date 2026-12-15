@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
 import { runAgentTurn } from './core/agent.ts'
 import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
+import { DEFAULT_CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, type ContextBudget, type TokenUsage } from './core/context.ts'
 import { createToolRegistry } from './core/tools.ts'
 import { replayTurn, type ToolCall, type TurnEvent } from './core/turn.ts'
 import { askUserTool } from './tools/ask-user.ts'
@@ -24,7 +25,12 @@ export function modelConfig(env: NodeJS.ProcessEnv) {
     return 'ANTHROPIC_BASE_URL 需要 HTTPS 服务地址，只有本机回环地址可使用 HTTP。'
   }
   const baseURL = url.href.replace(/\/+$/, '').replace(/\/v1$/, '')
-  return authToken ? { model, baseURL, authToken } : { model, baseURL, apiKey: credential }
+  const window = env.CODELITE_CONTEXT_WINDOW?.trim() ?? String(DEFAULT_CONTEXT_WINDOW)
+  const contextWindow = Number(window)
+  if (!/^\d+$/.test(window) || !Number.isSafeInteger(contextWindow) || contextWindow <= MAX_OUTPUT_TOKENS) {
+    return `CODELITE_CONTEXT_WINDOW 必须是大于 ${MAX_OUTPUT_TOKENS} 的十进制安全整数。`
+  }
+  return { model, baseURL, contextWindow, ...(authToken ? { authToken } : { apiKey: credential }) }
 }
 
 // 协议声明只用于指导模型组织参数，执行前仍由每个工具自身校验。
@@ -61,6 +67,8 @@ interface AskOptions {
   onEvent: (event: TurnEvent) => void
   onText: (chunk: string) => void
   onError: (message: string) => void
+  onBudget?: (budget: ContextBudget) => void
+  onUsage?: (usage: TokenUsage) => void
 }
 
 type ModelConfig = Exclude<ReturnType<typeof modelConfig>, string>
@@ -76,7 +84,11 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
     return { ...tool, input_schema }
   })
   const { createAnthropicSession } = await import('./anthropic.ts')
-  const session = createAnthropicSession({ ...config, tools, onText: options.onText, onError: options.onError })
+  const session = createAnthropicSession({
+    ...config, tools, onText: options.onText, onError: options.onError,
+    onBudget: budget => options.onBudget?.(budget),
+    onUsage: usage => options.onUsage?.(usage),
+  })
   let busy = false
 
   function ensureIdle() {
@@ -112,7 +124,7 @@ export async function createChat(config: ModelConfig, options: AskOptions) {
     session.clear()
   }
 
-  return { send, clear }
+  return { send, clear, context: () => session.context() }
 }
 
 export async function runAsk(prompt: string, config: ModelConfig, options: AskOptions) {

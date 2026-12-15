@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
 import { createChat, modelConfig, runAsk } from './ask.ts'
 import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
+import { MAX_OUTPUT_TOKENS, type ContextBudget, type TokenUsage } from './core/context.ts'
 import type { TurnEvent } from './core/turn.ts'
 import { runDemo } from './demo.ts'
 
@@ -72,7 +73,13 @@ export function runTerminalChat() {
   return runTerminal('online')
 }
 
-const chatHelp = '/help 查看帮助 · /clear 清空对话上下文 · /exit 退出'
+const chatHelp = '/help 查看帮助 · /context 查看上下文预算 · /clear 清空对话上下文 · /exit 退出'
+
+function showContext({ input, limit, source }: ContextBudget) {
+  const method = source === 'estimate' ? '本地估算' : '按服务用量校准'
+  const remaining = input > limit ? `超出 ${input - limit}` : `剩余 ${limit - input}`
+  display(`  上下文（${method}）  输入约 ${input} / ${limit} · ${remaining} · 输出预留 ${MAX_OUTPUT_TOKENS} tokens`)
+}
 
 async function chatLoop(
   chat: Awaited<ReturnType<typeof createChat>>,
@@ -88,6 +95,10 @@ async function chatLoop(
     const input = line.trim()
     if (!input) continue
     if (input === '/exit') return 0
+    if (input === '/context') {
+      showContext(chat.context())
+      continue
+    }
     if (input === '/clear') {
       chat.clear()
       display('已清空对话上下文，工作区文件保持现状。')
@@ -174,6 +185,7 @@ async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<nu
     if (config) {
       display(`CodeLite · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
       let streaming = false
+      let usage: TokenUsage | undefined
       const options: Parameters<typeof createChat>[1] = {
         ...shared,
         async confirmRead(call) {
@@ -186,13 +198,24 @@ async function runTerminal(mode: 'demo' | 'online', prompt?: string): Promise<nu
           process.stdout.write(plainText(chunk))
         },
         onError: message => console.error('\n' + message),
-        onEvent(event) {
-          if (streaming) {
-            console.log()
-            streaming = false
-            if (event.type === 'assistant.final') return
+        onBudget(budget) {
+          if (budget.input >= budget.limit * 0.85 && budget.input <= budget.limit) {
+            showContext(budget)
+            display('  输入预算已用至少 85%，请留意后续工具结果的大小。')
           }
-          render(event)
+        },
+        onUsage(value) {
+          usage = value
+        },
+        onEvent(event) {
+          const alreadyShown = streaming && event.type === 'assistant.final'
+          if (streaming) console.log()
+          streaming = false
+          if (usage) {
+            display(`  本次服务用量  输入 ${usage.input} · 输出 ${usage.output} tokens`)
+            usage = undefined
+          }
+          if (!alreadyShown) render(event)
         },
       }
       if (prompt === undefined) {

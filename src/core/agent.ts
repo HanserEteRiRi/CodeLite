@@ -1,4 +1,5 @@
 import { createApprovalSession, type ReviewCommand, type ReviewEdit, type ToolPermissions } from './approval.ts'
+import { ContextBudgetExceeded } from './context.ts'
 import { requestModelStep, type Model } from './model.ts'
 import { replayTurn, type ToolCall, type ToolResult, type TurnEvent } from './turn.ts'
 
@@ -61,8 +62,8 @@ async function runLoop(
     try {
       next = await requestModelStep(model, events, signal)
       signal?.throwIfAborted()
-    } catch {
-      return stop('模型请求失败')
+    } catch (error) {
+      return stop(error instanceof ContextBudgetExceeded ? error.message : '模型请求失败')
     }
     for (const event of next) record(event)
 

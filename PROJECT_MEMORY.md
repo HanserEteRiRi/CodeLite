@@ -99,3 +99,9 @@ src/core/agent.ts 通过 onEvent 传出事件副本，src/demo.ts 根据工具�
 `node src/main.ts chat` 复用 ask 的配置与工具，支持连续追问、/help、/clear 和 /exit。src/terminal.ts 在交互终端等待提示后输入，管道则逐行消费问题和审批回答。src/ask.ts 的 createChat 将 send 和 clear 串行化，每轮创建独立权限。src/anthropic.ts 的 createAnthropicSession 复用 SDK 客户端，按回合保存已完成和等待用户的模型消息，工具批次仅在本轮内按 ID 配对。失败回合不进入后续请求，已产生的副作用仍保留。
 
 tests/ask.test.ts 使用本地回环服务检查会话清空、断流恢复、引用块、追问及同批写入取消、跨轮调用 ID 重用和审批隔离。另在 Windows 交互终端验证 /help 与 Ctrl+C 退出码 130。未调用云端服务。历史只留在内存中，当前全量重发，尚未实现上下文预算、压缩和持久化恢复。
+
+## 2026-12-16 · 第 17 步
+
+src/core/context.ts 管理每次模型请求的 Token 预算。CODELITE_CONTEXT_WINDOW 默认 128000，输出预留与请求的 max_tokens 共用 8192。src/anthropic.ts 在每次请求前检查系统提示、工具声明和完整消息，有有效用量时按最近一次输入（含缓存）加输出校准，仅估算之后的追加消息。校准点依赖前缀不变，未来裁剪或替换历史时需同步失效。
+
+chat 用 /context 本地查看预算，/clear 同时清空历史和校准点。ask 和 chat 在预计输入达到 85% 时提醒，超过上限时由 Agent 记录停止原因，不发送该次请求。tests/context.test.ts 和 tests/ask.test.ts 覆盖估算、缓存合计、异常计数、预算边界、工具返回后拦截和失败回合隔离。使用本地回环服务，未实测云端。按 UTF-8 字节数除以 3 的估算有误差，尚无自动裁剪或压缩。

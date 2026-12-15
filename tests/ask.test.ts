@@ -16,6 +16,7 @@ const toolId = 'toolu_fixture'
 
 interface Reply {
   text: string
+  usage?: { input_tokens: number, cache_read_input_tokens: number, cache_creation_input_tokens: number }
   citation?: object
   calls?: { id: string, name: string, input: Record<string, string> }[]
   truncated?: boolean
@@ -25,7 +26,7 @@ function read(path: string): Reply {
   return { text: '准备读取', calls: [{ id: toolId, name: 'read_file', input: { path } }] }
 }
 
-function message({ text, calls = [], truncated, citation }: Reply, index: number) {
+function message({ text, calls = [], truncated, citation, usage }: Reply, index: number) {
   const events: string[] = []
   function emit(type: string, data: object = {}) {
     events.push(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
@@ -50,7 +51,7 @@ function message({ text, calls = [], truncated, citation }: Reply, index: number
   }
   emit('message_delta', {
     delta: { stop_reason: calls.length ? 'tool_use' : 'end_turn', stop_sequence: null },
-    usage: { output_tokens: 5 },
+    usage: { ...usage, output_tokens: 5 },
   })
   if (!truncated) emit('message_stop')
   return events.join('')
@@ -58,6 +59,7 @@ function message({ text, calls = [], truncated, citation }: Reply, index: number
 
 interface RequestBody {
   model: string
+  max_tokens: number
   stream: boolean
   tools: { name: string, input_schema: { type: string } }[]
   messages: { role: string, content: string | { type: string, tool_use_id?: string, content?: unknown }[] }[]
@@ -65,7 +67,7 @@ interface RequestBody {
 
 type Mode = 'normal' | 'unauthorized' | 'missing' | 'truncated'
 
-async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: Reply[]) {
+async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: Reply[], window?: string) {
   const cwd = await mkdtemp(join(tmpdir(), 'codelite-ask-'))
   t.after(() => rm(cwd, { recursive: true, force: true }))
   await writeFile(join(cwd, 'note.txt'), marker)
@@ -105,6 +107,7 @@ async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: 
       ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`,
       ANTHROPIC_API_KEY: mode === 'missing' ? '' : apiKey,
       ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_MODEL: mode === 'missing' ? '' : model,
+      CODELITE_CONTEXT_WINDOW: window,
     },
   })
   let output = ''
@@ -231,4 +234,50 @@ await test('chat 跨轮重复工具 ID 保留各自参数和结果，第二轮�
   assert.ok(JSON.stringify(history[2]?.content).includes(marker))
   assert.partialDeepStrictEqual(history[6]?.content, [{ type: 'tool_result', tool_use_id: toolId, is_error: true }])
   assert.ok(!JSON.stringify(requests).includes('未授权的第二份内容'))
+})
+
+await test('ask 拒绝非法窗口，预算不足时首个请求也不发送', async t => {
+  for (const window of ['8192', '1e5', '9007199254740992', '8193']) {
+    const { code, requests, output } = await ask(t, '', 'normal', undefined, window)
+    assert.equal(code, 1, output)
+    assert.equal(requests.length, 0)
+    assert.match(output, window === '8193' ? /上下文预算/ : /CODELITE_CONTEXT_WINDOW/)
+  }
+})
+
+await test('chat /context 不联网，按流末用量合计输入与两种缓存，清空后恢复本地估算', async t => {
+  const usage = { input_tokens: 15, cache_read_input_tokens: 20, cache_creation_input_tokens: 25 }
+  const { output, requests } = await chat(t, '/context\n第一问\n/context\n/clear\n/context\n新问题\n', [
+    { text: '第一答复', usage }, { text: '重置答复' },
+  ])
+  assert.match(output, /本地估算.*按服务用量校准.*输入约 65 \/ 119808.*本地估算/s)
+  assert.match(output, /输入\s*60\D+输出\s*5/)
+  assert.equal(requests[0]?.max_tokens, 8192)
+  assert.deepEqual(requests[0]?.messages, [{ role: 'user', content: '第一问' }])
+  assert.deepEqual(requests[1]?.messages, [{ role: 'user', content: '新问题' }])
+})
+
+await test('chat 新增工具结果超预算时拦截后续请求，失败回合不污染历史和用量', async t => {
+  // 默认窗口扣除预留输出后可用 119808，当前输入和输出共用掉 119803。
+  const usage = { input_tokens: 119748, cache_read_input_tokens: 20, cache_creation_input_tokens: 30 }
+  const { requests, output } = await chat(t, '读取文件\ny\n继续提问\n', [
+    { ...read('note.txt'), usage }, { text: '继续答复' },
+  ])
+  assert.match(output, /上下文预算不足/)
+  assert.ok(output.includes(marker))
+  assert.deepEqual(requests[1]?.messages, [{ role: 'user', content: '继续提问' }])
+  assert.match(output, /继续答复/)
+})
+
+await test('chat 输入恰好用满预算时提醒并允许发送，再多一个 Token 就拦截', async t => {
+  const followUp = [{ role: 'user', content: '甲' }]
+  const extra = Math.ceil(Buffer.byteLength(JSON.stringify(followUp)) / 3)
+  const usage = { input_tokens: 119808 - 5 - extra, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+  const { requests, output } = await chat(t, '第一问\n甲\n甲乙\n', [
+    { text: '第一答复', usage }, { text: '第二答复', usage },
+  ])
+  assert.deepEqual(requests[1]?.messages.at(-1), followUp[0])
+  assert.match(output, /输入约 119808 \/ 119808.*剩余 0/)
+  assert.match(output, /85%/)
+  assert.match(output, /上下文预算不足.*119809/)
 })
