@@ -1,5 +1,5 @@
 import { defineTool, type Tool } from '../core/tools.ts'
-import type { ApplyEdit } from '../core/approval.ts'
+import type { ToolPermissions } from '../core/approval.ts'
 import type { ToolCall, ToolResult } from '../core/turn.ts'
 import { atomicWrite, maxEditBytes, readOriginal } from './atomic-write.ts'
 import type { openWorkspace } from './workspace.ts'
@@ -78,7 +78,11 @@ function prepare(change: Change, before: string | null): string | ToolResult {
 }
 
 export function createEditTools(resolveTarget: Awaited<ReturnType<typeof openWorkspace>>): Tool[] {
-  async function run(change: ParsedChange, signal: AbortSignal | undefined, applyEdit: ApplyEdit): Promise<ToolResult> {
+  async function run(
+    change: ParsedChange,
+    signal: AbortSignal | undefined,
+    { applyEdit }: ToolPermissions,
+  ): Promise<ToolResult> {
     if ('invalidItem' in change) return { status: 'error', output: `第 ${change.invalidItem} 项参数无效` }
     const target = await resolveTarget(change.path, 'write', signal)
     if (typeof target !== 'string') return target

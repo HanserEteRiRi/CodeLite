@@ -73,3 +73,11 @@ tests/approval.test.ts 用内存文件验证授权范围、失效响应、内容
 createFileTools 新增 write_file、edit_file 和 patch_file。批量替换先在内存中依次完成，全部命中后统一审批合并差异。原文及每一步候选全文按 UTF-8 字节计均限 4 MiB。保存前重新核对原文。
 
 tests/edits.test.ts 在独立临时目录覆盖新建、覆盖、精确替换、T2 批次失败不部分写入、T3 跨轮重新审批、暂存后冲突、取消和路径边界。另验证了 BOM 与 CRLF 保留和 4 MiB 上限。审批模块新增运行时依赖 diff 9.0.0，变更锁文件后已执行 npm ci。尚未接入交互式 CLI 或审批持久化。
+
+## 2026-12-15 · 第 13 步
+
+src/tools/command.ts 的 createCommandTool 创建前台执行工具 run_command。每次调用由 reviewCommand 审批解析后的程序路径、参数、工作目录和超时。工具直接启动程序，不拼接 shell 命令。工作目录不提供系统隔离，获准程序可以访问当前权限范围内的文件和环境变量。
+
+tests/command.test.ts 使用临时工作区和 Node 子进程覆盖逐次审批、参数传递、非零退出、输出合计 64 KiB 上限、超时、取消和越界目录。普通 Windows 环境另验证超时和取消后，测试启动的父子进程均已退出。受限沙箱若拒绝 taskkill，无法确认进程树清理时会返回 failed。
+
+src/core/approval.ts 的 createApprovalSession 统一管理回合内的编辑与命令审批，工具从第三个参数获取 applyEdit 和 approveCommand。src/tools/executable.ts 替代 ripgrep.ts，复用可执行文件路径解析。当前未接入交互式 CLI 或后台任务管理。

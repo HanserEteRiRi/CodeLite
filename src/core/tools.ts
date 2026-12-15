@@ -1,16 +1,19 @@
 import type { ToolExecutor } from './agent.ts'
-import type { ApplyEdit } from './approval.ts'
+import type { ToolPermissions } from './approval.ts'
 import type { ToolCall, ToolResult } from './turn.ts'
 
 type ToolReply = ToolResult | { question: string }
 type ToolHandler<T> = (
   input: T,
   signal: AbortSignal | undefined,
-  applyEdit: ApplyEdit,
+  permissions: ToolPermissions,
 ) => ToolReply | Promise<ToolReply>
 
-// 直接调用工具时可能没有回合上下文，默认禁止修改。
-const denyEdit: ApplyEdit = () => Promise.resolve({ status: 'denied', output: '未提供编辑审批' })
+// 未经 Agent 直接调用时没有审批上下文。
+const noPermissions: ToolPermissions = {
+  applyEdit: () => Promise.resolve({ status: 'denied', output: '未提供编辑审批' }),
+  approveCommand: () => Promise.resolve(false),
+}
 
 interface ToolInfo {
   readonly name: string
@@ -21,7 +24,7 @@ export interface Tool extends ToolInfo {
   readonly execute: (
     input: ToolCall['input'],
     signal?: AbortSignal,
-    applyEdit?: ApplyEdit,
+    permissions?: ToolPermissions,
   ) => ToolReply | Promise<ToolReply>
 }
 
@@ -35,7 +38,7 @@ export function defineTool<T>({ name, description, parse, run }: ToolDefinition<
   return {
     name,
     description,
-    execute(input, signal, applyEdit = denyEdit) {
+    execute(input, signal, permissions = noPermissions) {
       let parsed: T | undefined
       try {
         parsed = parse(input)
@@ -44,7 +47,7 @@ export function defineTool<T>({ name, description, parse, run }: ToolDefinition<
       }
       signal?.throwIfAborted()
       if (parsed === undefined) return { status: 'error', output: '工具参数无效' }
-      return run(parsed, signal, applyEdit)
+      return run(parsed, signal, permissions)
     },
   }
 }
@@ -59,12 +62,12 @@ export function createToolRegistry(tools: readonly Tool[]) {
     return Object.freeze({ name, description })
   })
 
-  const executeTool: ToolExecutor = async (call, signal, applyEdit) => {
+  const executeTool: ToolExecutor = async (call, signal, permissions) => {
     signal?.throwIfAborted()
     const execute = handlers.get(call.name)
     if (!execute) return { status: 'error', output: '未知工具' }
     try {
-      return await execute(call.input, signal, applyEdit)
+      return await execute(call.input, signal, permissions)
     } catch {
       signal?.throwIfAborted()
       return { status: 'error', output: '工具执行失败' }

@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises'
 import { basename, dirname, posix } from 'node:path'
 import { defineTool, type Tool } from '../core/tools.ts'
 import type { ToolCall, ToolResult } from '../core/turn.ts'
-import { findRipgrep } from './ripgrep.ts'
+import { findExecutable } from './executable.ts'
 import type { openWorkspace } from './workspace.ts'
 
 function parseSearch(input: ToolCall['input']) {
@@ -65,7 +65,7 @@ async function search(
   input: NonNullable<ReturnType<typeof parseSearch>>,
   signal?: AbortSignal,
 ): Promise<ToolResult> {
-  const rg = await findRipgrep()
+  const rg = await findExecutable('rg')
   signal?.throwIfAborted()
   if (!rg) return { status: 'error', output: '未找到 ripgrep (rg)' }
   const directory = (await stat(target)).isDirectory()

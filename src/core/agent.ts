@@ -1,11 +1,11 @@
-import { createEditSession, type ApplyEdit, type ReviewEdit } from './approval.ts'
+import { createApprovalSession, type ReviewCommand, type ReviewEdit, type ToolPermissions } from './approval.ts'
 import { requestModelStep, type Model } from './model.ts'
 import { replayTurn, type ToolCall, type ToolResult, type TurnEvent } from './turn.ts'
 
 export type ToolExecutor = (
   call: ToolCall,
   signal?: AbortSignal,
-  applyEdit?: ApplyEdit,
+  permissions?: ToolPermissions,
 ) => Promise<ToolResult | { question: string }>
 
 export interface AgentOptions {
@@ -14,24 +14,25 @@ export interface AgentOptions {
   model: Model
   executeTool: ToolExecutor
   reviewEdit?: ReviewEdit
+  reviewCommand?: ReviewCommand
   maxSteps?: number
   signal?: AbortSignal
 }
 
 /** 每一步只计一次模型请求，同批工具按请求顺序执行。 */
 export async function runAgentTurn(options: AgentOptions): Promise<TurnEvent[]> {
-  const edits = createEditSession(options.turnId, options.reviewEdit, options.signal)
+  const approvals = createApprovalSession(options)
   try {
-    return await runLoop(options, edits.forCall)
+    return await runLoop(options, approvals.forCall)
   } finally {
     // 完成、追问、中断和异常退出都必须释放本轮权限。
-    edits.close()
+    approvals.close()
   }
 }
 
 async function runLoop(
   options: AgentOptions,
-  editForCall: (id: string) => ApplyEdit,
+  permissionsForCall: (id: string) => ToolPermissions,
 ): Promise<TurnEvent[]> {
   const { turnId, userMessage, model, executeTool, maxSteps = 12, signal } = options
   if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) {
@@ -67,7 +68,7 @@ async function runLoop(
         result = { status: 'cancelled', output: '工具未执行' }
       } else {
         try {
-          const reply = await executeTool(structuredClone(event.call), signal, editForCall(callId))
+          const reply = await executeTool(structuredClone(event.call), signal, permissionsForCall(callId))
           if ('question' in reply) {
             question = reply.question
             result = question.trim()

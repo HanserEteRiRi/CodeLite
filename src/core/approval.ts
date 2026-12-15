@@ -21,6 +21,29 @@ export type ReviewEdit = (
   signal?: AbortSignal,
 ) => Promise<{ requestId: string, decision: 'once' | 'turn' | 'deny' }>
 
+export interface CommandSpec {
+  readonly executable: string
+  readonly args: readonly string[]
+  readonly cwd: string
+  readonly timeoutMs: number
+}
+
+export interface CommandReview extends CommandSpec {
+  readonly requestId: string
+  readonly turnId: string
+  readonly callId: string
+}
+
+export type ReviewCommand = (
+  request: CommandReview,
+  signal?: AbortSignal,
+) => Promise<{ requestId: string, decision: 'once' | 'deny' }>
+
+export interface ToolPermissions {
+  readonly applyEdit: ApplyEdit
+  readonly approveCommand: (command: CommandSpec) => Promise<boolean>
+}
+
 export type ApplyEdit = (
   edit: Edit,
   readCurrent: (target: string) => Promise<string | null>,
@@ -31,12 +54,23 @@ function denied(): ToolResult {
   return { status: 'denied', output: '未获编辑授权' }
 }
 
-export function createEditSession(turnId: string, review?: ReviewEdit, signal?: AbortSignal) {
+interface ApprovalOptions {
+  turnId: string
+  reviewEdit?: ReviewEdit
+  reviewCommand?: ReviewCommand
+  signal?: AbortSignal
+}
+
+export function createApprovalSession(options: ApprovalOptions) {
+  const { turnId, reviewEdit: review, reviewCommand, signal } = options
   const versions = new Map<string, string>()
   const closed = new AbortController()
   const stop = signal ? AbortSignal.any([signal, closed.signal]) : closed.signal
 
-  async function ask(request: EditReview, reviewer: ReviewEdit) {
+  async function ask<T extends { requestId: string }>(
+    request: T,
+    reviewer: (request: T, signal?: AbortSignal) => Promise<{ requestId: string, decision: string }>,
+  ) {
     const interrupted = Promise.withResolvers<undefined>()
     const cancel = () => interrupted.resolve(undefined)
     stop.addEventListener('abort', cancel, { once: true })
@@ -52,7 +86,7 @@ export function createEditSession(turnId: string, review?: ReviewEdit, signal?: 
     }
   }
 
-  function forCall(callId: string): ApplyEdit {
+  function editForCall(callId: string): ApplyEdit {
     let used = false
     return async (input, readCurrent, commit) => {
       signal?.throwIfAborted()
@@ -96,6 +130,24 @@ export function createEditSession(turnId: string, review?: ReviewEdit, signal?: 
         signal?.throwIfAborted()
         return { status: 'error', output: '文件读取或写入失败' }
       }
+    }
+  }
+
+  function forCall(callId: string): ToolPermissions {
+    let requested = false
+    return {
+      applyEdit: editForCall(callId),
+      async approveCommand(command) {
+        signal?.throwIfAborted()
+        if (!reviewCommand || requested || stop.aborted) return false
+        requested = true
+        const request = Object.freeze({
+          ...command, args: Object.freeze([...command.args]), turnId, callId, requestId: randomUUID(),
+        })
+        const decision = await ask(request, reviewCommand)
+        signal?.throwIfAborted()
+        return !stop.aborted && decision === 'once'
+      },
     }
   }
 
