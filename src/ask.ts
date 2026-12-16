@@ -10,7 +10,7 @@ import { openSessionLog, type SessionEventType } from './session-store.ts'
 import { askUserTool } from './tools/ask-user.ts'
 import { createCommandTool } from './tools/command.ts'
 import { createFileTools } from './tools/files.ts'
-import { createLoadSkillTool, type SkillAccess } from './tools/load-skill.ts'
+import { createSkillTools, type SkillAccess } from './tools/load-skill.ts'
 import { createResultStore } from './tools/tool-results.ts'
 
 export function modelConfig(env: NodeJS.ProcessEnv) {
@@ -49,6 +49,7 @@ const replacement = { search: nonempty, replace: string, replaceAll: { type: 'bo
 const schemas: Record<string, Anthropic.Tool['input_schema']> = {
   ask_user: schema({ question: nonempty }, ['question']),
   load_skill: schema({ name: nonempty }, ['name']),
+  read_skill_reference: schema({ name: nonempty, path: nonempty }, ['name', 'path']),
   list_files: schema({ ...page, limit: integer(1, 200) }),
   read_file: schema({ ...page, limit: integer(1, 20000) }, ['path']),
   read_tool_result: schema({ ref: nonempty, offset: integer(0), limit: integer(1, 2000) }, ['ref']),
@@ -89,9 +90,10 @@ type ModelConfig = Exclude<ReturnType<typeof modelConfig>, string>
 export async function createChat(config: ModelConfig, options: AskOptions, save?: { resume?: string }) {
   const root = process.cwd()
   const store = createResultStore()
+  const skills = options.skills && createSkillTools(options.skills)
   const { catalog, executeTool, compactableTools } = createToolRegistry([
     askUserTool, ...await createFileTools(root), await createCommandTool(root), store.tool,
-    ...(options.skills ? [createLoadSkillTool(options.skills)] : []),
+    ...(skills?.tools ?? []),
   ])
   const tools = catalog.map(tool => {
     const input_schema = schemas[tool.name]
@@ -136,6 +138,7 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
   async function send(prompt: string) {
     ensureIdle()
     busy = true
+    skills?.startTurn()
     const refs: string[] = []
     let remembered = false
     try {

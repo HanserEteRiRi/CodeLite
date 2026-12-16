@@ -151,3 +151,9 @@ ask 和 chat 支持工作区根目录 AGENTS.md。src/project-instructions.ts �
 ## 2026-12-16 · 第 26 步
 
 skills list / show 提供离线查看，ask 和 chat 使用 --skills 启用技能目录。src/skills.ts 在项目和用户 .code-lite/skills 下发现 SKILL.md，有效项目项优先。src/instruction-file.ts 与项目指令共享读取校验。模型只收到目录中的名称和简介，src/tools/load-skill.ts 按名称逐次确认，重新检查文件摘要后返回正文。正文会进入工具历史。尚无安装、卸载和技能附件读取命令。
+
+## 2026-12-16 · 第 27 步
+
+skills add / remove 默认管理用户技能，--project 指向工作区。src/skill-package.ts 预览并复核全包，安装不覆盖已有目录，卸载按清单逐项删除。skills show <名称> references/文件 可离线查看参考资料。src/tools/load-skill.ts 记录本轮成功加载的技能，每轮由 src/ask.ts 清空。read_skill_reference 单独确认后读取当前版本的文本资料，正文摘要仍须匹配。没有自动执行脚本的入口。
+
+Node.js 26.15.0 下 npm run check 通过，191 项中 190 项通过，1 项因 Windows 文件符号链接权限跳过。

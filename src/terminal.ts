@@ -22,6 +22,7 @@ function display(text: string) {
 // 终端展示摘要，回合历史保留原始输出。
 function summarize(name: string | undefined, output: string): string {
   if (name === 'load_skill') return `已加载 SKILL.md（${Buffer.byteLength(output)} 字节）`
+  if (name === 'read_skill_reference') return `已加载参考资料（${Buffer.byteLength(output)} 字节）`
   if (name === 'list_files') {
     const page = JSON.parse(output) as { entries: { name: string }[] }
     return page.entries.map(entry => entry.name).join('、')
@@ -296,8 +297,8 @@ async function runTerminal(
           display(`已启用 ${catalog.entries.length} 项技能。模型将收到名称和简介，发送正文前会单独询问。`)
           options.skills = {
             catalog,
-            async confirm(entry) {
-              return await confirm(`允许将${skillLabel(entry)} 的 SKILL.md 正文发送给模型吗？`) === 'once'
+            async confirm(entry, reference) {
+              return await confirm(`允许将${skillLabel(entry)} 的 ${reference ?? 'SKILL.md 正文'} 发送给模型吗？`) === 'once'
             },
           }
         } else display('未发现可用技能，本次不启用 load_skill。')

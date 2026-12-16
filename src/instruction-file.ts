@@ -11,7 +11,7 @@ function unchanged(before: BigIntStats, current: BigIntStats) {
     before.mtimeNs === current.mtimeNs && before.ctimeNs === current.ctimeNs
 }
 
-export async function readInstructionFile(path: string) {
+export async function readInstructionBytes(path: string, maxBytes: number) {
   const before = await lstat(path, { bigint: true }).catch((error: unknown) => {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
     throw error
@@ -24,7 +24,7 @@ export async function readInstructionFile(path: string) {
   try {
     if (!unchanged(before, await file.stat({ bigint: true }))) throw new Error()
     // 额外读取一个字节以识别并发增长，即使发生短读也不突破总上限。
-    const buffer = Buffer.alloc(maxBytes + 1)
+    const buffer = Buffer.alloc(Number(before.size) + 1)
     let length = 0
     while (length < buffer.length) {
       const { bytesRead } = await file.read(buffer, length, buffer.length - length, length)
@@ -35,11 +35,17 @@ export async function readInstructionFile(path: string) {
         !unchanged(before, await lstat(path, { bigint: true })) ||
         normalize(await realpath(path)) !== normalize(path)) throw new Error()
 
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length))
-    if (text.includes('\0')) throw new Error()
-    const digest = createHash('sha256').update(buffer.subarray(0, length)).digest('hex')
-    return text.trim() ? { text, digest } : undefined
+    return buffer.subarray(0, length)
   } finally {
     await file.close()
   }
+}
+
+export async function readInstructionFile(path: string) {
+  const bytes = await readInstructionBytes(path, maxBytes)
+  if (!bytes) return
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  if (text.includes('\0')) throw new Error()
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  return text.trim() ? { text, digest } : undefined
 }

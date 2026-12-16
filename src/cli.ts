@@ -53,10 +53,11 @@ export const commands = {
   },
   skills: {
     aliases: ['skills'],
-    description: '离线列出或查看本地技能',
-    async run([, name]: string[]) {
+    description: '离线管理本地技能包和查看参考资料',
+    async run(args: string[]) {
       const { runSkills } = await import('./skill-commands.ts')
-      return runSkills(name)
+      const command = parseSkillCommand(args)
+      return command ? runSkills(command) : 1
     },
   },
   sessions: {
@@ -80,6 +81,34 @@ for (const name of Object.keys(commands) as CommandName[]) {
   }
 }
 
+export type SkillCommand =
+  | { action: 'list' }
+  | { action: 'show', name: string, reference?: string }
+  | { action: 'add', project: boolean, source: string, name?: string }
+  | { action: 'remove', project: boolean, name: string }
+
+function parseSkillCommand([action = 'list', value, ...flags]: string[]): SkillCommand | undefined {
+  if (action === 'list' && value === undefined) return { action }
+  if (!value?.trim() || value.startsWith('--')) return
+  if (action === 'show') {
+    if (!flags.length) return { action, name: value }
+    if (flags.length === 1 && flags[0]?.startsWith('references/')) return { action, name: value, reference: flags[0] }
+    return
+  }
+  if (action !== 'add' && action !== 'remove') return
+  let project = false
+  let name: string | undefined
+  while (flags.length) {
+    const flag = flags.shift()
+    if (flag === '--project' && !project) project = true
+    else if (flag === '--name' && action === 'add' && !name) {
+      name = flags.shift()
+      if (!name?.trim() || name.startsWith('--')) return
+    } else return
+  }
+  return action === 'remove' ? { action, name: value, project } : { action, source: value, project, ...(name && { name }) }
+}
+
 export function parseArgs(args: string[]): ParseResult {
   const [arg] = args
   if (arg === undefined) return 'help'
@@ -88,11 +117,7 @@ export function parseArgs(args: string[]): ParseResult {
     if (args.length > 3) return 'too-many'
     return args[2]?.trim() ? 'chat' : 'missing-session'
   }
-  if (arg === 'skills') {
-    if (args.length === 1 || (args[1] === 'list' && args.length === 2)) return 'skills'
-    if (args[1] === 'show' && args.length === 3 && args[2]?.trim()) return 'skills'
-    return 'invalid-skills'
-  }
+  if (arg === 'skills') return parseSkillCommand(args.slice(1)) ? 'skills' : 'invalid-skills'
   if (arg === 'sessions') {
     if (args.length === 1 || (args[1] === 'list' && args.length === 2)) return 'sessions'
     if (args[1] === 'rename' && args.length === 4 && args[2] && args[3]?.trim()) return 'sessions'
@@ -141,7 +166,9 @@ export function formatHelp(): string {
   node src/main.ts sessions rename <ID> "新标题"
   node src/main.ts sessions delete <ID>    确认后删除本机会话
   node src/main.ts skills list             查看技能名称、来源和简介
-  node src/main.ts skills show <名称>      本地查看 SKILL.md
+  node src/main.ts skills show <名称> [references/文件]   本地查看正文或参考资料
+  node src/main.ts skills add <目录或 SKILL.md> [--name 名称] [--project]
+  node src/main.ts skills remove <名称> [--project]   默认操作用户目录
 
 项目指令
   交互启动时可选择是否发送工作区 AGENTS.md。管道输入默认跳过。

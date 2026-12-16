@@ -78,6 +78,20 @@ await test('技能开关与项目指令可组合，不能从标题或离线命�
   assert.equal(parseInvocation(['skills', 'list', 'extra']).command, 'invalid-skills')
 })
 
+await test('技能管理命令只接受对应的参数且禁止重复选项', () => {
+  for (const args of [
+    ['add', './review'], ['add', './SKILL.md', '--name', 'review', '--project'],
+    ['add', './review', '--project', '--name', 'review'], ['remove', 'review', '--project'],
+    ['show', 'review', 'references/guide.md'],
+  ]) assert.equal(parseInvocation(['skills', ...args]).command, 'skills')
+  for (const args of [
+    ['add'], ['add', '--project'], ['add', '.', '--name'], ['add', '.', '--name', '--project'],
+    ['add', '.', '--name', 'a', '--name', 'b'], ['add', '.', '--project', '--project'],
+    ['remove'], ['remove', 'review', '--name', 'other'], ['remove', 'review', '--all'],
+    ['show', 'review', 'scripts/run.js'], ['show', 'review', 'references/a', 'extra'],
+  ]) assert.equal(parseInvocation(['skills', ...args]).command, 'invalid-skills')
+})
+
 await test('交互确认默认跳过项目指令，预览转义控制字符并再次询问', async () => {
   const content = '检查代码\r\n\u001b[31m私有规则\u202e'
   const shown: string[] = []

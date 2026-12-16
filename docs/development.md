@@ -299,3 +299,13 @@ Agent 可以保留工具交回的原始结果，同时为模型准备一份较�
 5. 例如模型选中 `check-entry` 后，获准的正文按调用 ID 作为 `tool_result` 返回。大文件仍遵守工具结果预算，后续分页、文件读取或命令执行都要单独确认。模型是否选择技能取决于任务和模型判断。
 
 运行 `node --test tests/skills.test.ts tests/cli.test.ts tests/ask.test.ts` 验证目录优先级、文件变更、按名加载、拒绝和其他工具的审批隔离。
+
+## 第 27 步 · 本地技能包和参考资料
+
+技能包归本地命令管理，Agent 只能请求阅读。两条路径共享[文件读取校验](../src/instruction-file.ts)，对话只引入任务需要的资料。
+
+1. [离线命令](../src/skill-commands.ts) 按 `--project` 选择工作区或默认用户目录。[包管理模块](../src/skill-package.ts) 检查目录边界、名称、文件类型和大小，生成清单与 SHA-256 摘要。确认后重新扫描，若包发生变化就停止。安装将复核后的字节写入同层临时目录，再改名发布。卸载逆序逐项移除清单中的文件和目录，遇到未列出的新文件会停止。
+2. [会话入口](../src/ask.ts) 在每次提问时清空本轮已加载的技能名。[技能工具](../src/tools/load-skill.ts) 只有在 `load_skill` 成功后才允许为对应技能申请 `read_skill_reference`。这个集合不写入会话检查点。已经进入历史的内容仍可能被模型看到。
+3. 例如正文提及 `references/guide.md`，模型提交 `{"name":"check-entry","path":"references/guide.md"}`。用户确认本次发送后，[技能目录](../src/skills.ts) 复核原技能来源与主文件摘要，逐级检查目录，只读取指定参考文件的当前版本。结果按调用 ID 回到模型，大结果继续使用现有预览和分页机制。参考资料未在发现阶段做快照，技能工具不执行脚本。
+
+运行 `node --test tests/skill-package.test.ts tests/skills.test.ts tests/cli.test.ts tests/ask.test.ts` 验证清单、变更检测、安装范围、越界处理及每轮审批。

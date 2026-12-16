@@ -91,7 +91,21 @@ node $codeLite ask --skills "请使用 check-entry 检查入口"
 
 **加上 `--skills` 就表示同意将可用技能的名称和简介发给模型。** 模型请求 `load_skill` 时，核对来源后输入 `y` 才会发送该技能正文，直接回车拒绝。技能无法代替你批准其他工具操作。修改技能后请重新启动会话。
 
-加载仅涉及 `SKILL.md`，不会自动读取附件或执行脚本。文件需为 UTF-8 普通文件，最多 32 KiB。已批准的正文或预览会进入对话历史，开启保存时也会写入本机日志。恢复这些对话时，即使未启用新技能，旧内容仍可能随历史发送。
+如果技能有配套资料，在正文中写明路径，例如“按 `references/guide.md` 中的清单逐项检查”。本轮加载技能后，模型可以通过 `read_skill_reference` 单独申请这份资料。每次都会显示来源和文件名。正文及可读取的参考资料须为非空 UTF-8 普通文本文件，单份最多 32 KiB。已批准的正文、资料或预览会进入对话历史，开启保存时也会写入本机日志。恢复对话时，即使未启用技能，旧内容仍可能随历史发送。
+
+### 安装和卸载本地技能包
+
+假设下载的 `check-entry` 文件夹里有 `SKILL.md` 和 `references/guide.md`。在目标项目中依次运行以下命令，可以安装项目版、离线核对资料，最后按需卸载。
+
+```powershell
+node $codeLite skills add .\Downloads\check-entry --project
+node $codeLite skills show check-entry references/guide.md
+node $codeLite skills remove check-entry --project
+```
+
+省略 `--project` 会操作用户主目录，供多个项目共用。安装名默认取文件夹名，可用 `--name check-entry` 指定，须与正文中声明的 `name` 一致。同一位置已有同名目录时会停止。卸载只删除所选位置的包，**包括安装后自行添加的文件**。删除项目版后，同名用户版仍可用。
+
+安装和卸载均可离线运行。确认前请检查目标和清单，按回车取消。**即使传入的是 `SKILL.md`，也会复制所在目录的全部内容，包括隐藏文件。** 请只选专用的技能目录。每包最多 16 MiB、256 个文件和目录合计、12 层，不支持链接。安装保留 `scripts/`、`assets/` 等附件，不保留原文件权限，也不会自动执行脚本。
 
 ## 对话命令
 

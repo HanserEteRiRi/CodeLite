@@ -133,3 +133,28 @@ await test('跳过空文件、错误前置区和不可安全展示的简介，�
   assert.deepEqual(catalog.entries.map(item => item.description), ['未提供描述', '复核入口'])
   assert.ok(!JSON.stringify(catalog.entries).includes(secret))
 })
+
+await test('参考资料限定在本包 references 内，拒绝越界、链接、二进制、超长内容和主文件变化', async t => {
+  const { home, save, directory, discover } = await fixture(t)
+  const main = await save('review', '入口')
+  const refs = join(directory('review'), 'references')
+  await mkdir(join(refs, '细节'), { recursive: true })
+  await writeFile(join(refs, '细节', 'guide.md'), secret)
+  await writeFile(join(refs, 'binary'), Buffer.from([0, 255]))
+  await writeFile(join(refs, 'large'), 'a'.repeat(32769))
+  await writeFile(join(home, 'external'), secret)
+  await link(join(home, 'external'), join(refs, 'hard'))
+  await symlink(home, join(refs, 'link'), 'junction')
+  const catalog = await discover()
+  const read = (path: string) => catalog.load('review', path)
+  const guide = 'references/细节/guide.md'
+  assert.equal(await read(guide), secret)
+  assert.doesNotMatch(JSON.stringify(catalog.entries), /guide|细节|私有技能正文/)
+  for (const path of [
+    'references/../SKILL.md', 'references//细节/guide.md', 'references/细节/./guide.md',
+    'references\\细节\\guide.md', 'references/hard', 'references/link/external', 'references/binary',
+    'references/large', 'references/细节/guide.md:extra', 'scripts/run.js', 'assets/data', '/etc/example',
+  ]) await rejectSafely(read(path))
+  await writeFile(main, '变更')
+  await rejectSafely(read(guide))
+})

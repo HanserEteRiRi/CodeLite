@@ -3,7 +3,7 @@ import { commands, parseInvocation } from './cli.ts'
 const { command: result, args, ...flags } = parseInvocation(process.argv.slice(2))
 
 if (result === 'invalid-skills') {
-  console.error('请使用 skills list 或 skills show <名称>。')
+  console.error('请使用 skills list、show、add 或 remove。运行 node src/main.ts --help 查看参数。')
   process.exitCode = 1
 } else if (result === 'invalid-sessions') {
   console.error('请使用 sessions、sessions show <ID>、sessions rename <ID> "新标题" 或 sessions delete <ID>。')

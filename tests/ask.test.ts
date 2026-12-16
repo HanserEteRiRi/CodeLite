@@ -901,6 +901,68 @@ await test('skills list 和 show 离线可用，项目同名优先，列表不�
   assert.equal(invalid.requests.length, 0)
 })
 
+await test('离线技能安装和卸载显示清单，默认取消，同名项目包可独立移除', async t => {
+  const run = await fixture(t, 'missing', [])
+  const { temp, cwd } = await run('', 'skills')
+  const source = join(temp, 'source')
+  const main = join(source, 'SKILL.md')
+  const reference = 'references/guide.md'
+  await mkdir(join(source, 'references'), { recursive: true })
+  await writeFile(main, '用户正文')
+  await writeFile(join(source, reference), '本地参考资料')
+  const add = ['skills', 'add', main, '--name', 'review']
+  const cancel = await run('', ...add)
+  assert.match(cancel.output, /安装用户技能.*review.*2 个文件/)
+  assert.match(cancel.output, /references\/guide.md/)
+  assert.match(cancel.output, /已取消/)
+  assert.doesNotMatch(cancel.output, /本地参考资料/)
+  await assert.rejects(readdir(join(temp, '.code-lite', 'skills')), { code: 'ENOENT' })
+  const installed = await run('y\n', ...add)
+  assert.equal(installed.code, 0, installed.output)
+  assert.match((await run('y\n', ...add)).output, /已存在/)
+  await writeFile(main, '项目正文')
+  await writeFile(join(source, reference), '项目参考资料')
+  const local = await run('yes\n', ...add, '--project')
+  assert.equal(local.code, 0, local.output)
+  const show = ['skills', 'show', 'review', reference]
+  assert.match((await run('', ...show)).output, /项目参考资料/)
+  const remove = ['skills', 'remove', 'review', '--project']
+  assert.match((await run('n\n', ...remove)).output, /已取消/)
+  assert.equal(await readFile(join(cwd, '.code-lite', 'skills', 'review', 'SKILL.md'), 'utf8'), '项目正文')
+  assert.match((await run('y\n', ...remove)).output, /已卸载/)
+  const fallback = await run('', ...show)
+  assert.match(fallback.output, /本地参考资料/)
+  assert.equal(fallback.requests.length, 0)
+})
+
+function reference(id: string, path = 'references/guide.md'): Reply {
+  return { text: '申请参考资料', calls: [{ id, name: 'read_skill_reference', input: { name: 'check-entry', path } }] }
+}
+
+await test('技能资料按份审批，目录、未授权资料和下一回合均不能绕过加载', async t => {
+  const run = await fixture(t, 'normal', [
+    loadSkill(), reference('invalid', 'references/../SKILL.md'), reference('denied', 'references/other.md'),
+    reference('ok'), { text: '完成首轮' }, reference('again'), { text: '需要重新加载' },
+  ])
+  const { cwd } = await run('', 'skills')
+  await installFixtureSkill(cwd, '步骤见 references/guide.md 和 references/other.md')
+  const dir = join(cwd, '.code-lite', 'skills', 'check-entry', 'references')
+  await mkdir(dir)
+  await writeFile(join(dir, 'guide.md'), '批准的清单954')
+  await writeFile(join(dir, 'other.md'), '拒绝的清单953')
+  const chat = await run('检查\ny\nn\ny\n下一轮\n', 'chat', '--skills')
+  assert.equal(chat.code, 0, chat.output)
+  assert.equal(chat.requests.length, 7, chat.output)
+  assert.ok(chat.requests[0]?.tools.some(tool => tool.name === 'read_skill_reference'))
+  assert.doesNotMatch(JSON.stringify(chat.requests[0]), /guide\.md|other\.md/)
+  assert.doesNotMatch(JSON.stringify(chat.requests.slice(0, 4)), /批准的清单954/)
+  assert.match(JSON.stringify(chat.requests[3]?.messages.at(-1)), /未授权发送参考资料/)
+  assert.match(JSON.stringify(chat.requests[4]?.messages.at(-1)), /批准的清单954/)
+  assert.match(JSON.stringify(chat.requests[6]?.messages.at(-1)), /请先在本轮/)
+  assert.doesNotMatch(JSON.stringify(chat.requests), /拒绝的清单953/)
+  assert.equal(chat.output.split('允许将项目技能').length - 1, 3)
+})
+
 await test('技能按需发送，批准加载后读文件仍单独审批，目录和项目指令同时生效', async t => {
   const run = await fixture(t, 'normal', [
     { text: '普通回答' }, loadSkill(), read('note.txt'), { text: '拒绝后停止' },
@@ -962,5 +1024,6 @@ await test('技能目录为空时不发布 load_skill，未注册的调用不能
   assert.equal(result.code, 0, result.output)
   assert.match(result.output, /未发现可用技能/)
   assert.ok(!result.requests[0]?.tools.some(tool => tool.name === 'load_skill'))
+  assert.ok(!result.requests[0]?.tools.some(tool => tool.name === 'read_skill_reference'))
   assert.match(JSON.stringify(result.requests[1]?.messages.at(-1)), /未知工具/)
 })
