@@ -113,6 +113,19 @@ for (const [name, handler, expected] of [
   })
 }
 
+await test('stdio 审批等待不占用发现时限，调用有单独的超时', bounded, async () => {
+  await withServer("if (message.method === 'ready') send({ id, result: true })", async client => {
+    await client.request('ready', {})
+    client.setDeadline(20)
+    client.setDeadline()
+    await new Promise(resolve => setTimeout(resolve, 60))
+    assert.equal(client.signal.aborted, false)
+    client.setDeadline(60)
+    await assert.rejects(client.request('tools/call', {}), /超时/)
+    assert.equal(client.signal.aborted, true)
+  })
+})
+
 await test('stdio 取消时拒绝所有待处理请求，重复关闭后子进程已退出', bounded, async () => {
   const controller = new AbortController()
   await withServer("if (message.method === 'pid') send({ id, result: process.pid })", async client => {

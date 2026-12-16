@@ -1,13 +1,15 @@
 import pkg from '../package.json' with { type: 'json' }
+import { mcpToolName } from './mcp-config.ts'
 
 interface Rpc {
   request(method: string, params: Record<string, unknown>): Promise<unknown>
   notify(method: string): void
 }
 
-interface McpTool {
+export interface McpTool {
   name: string
   inputSchema: Record<string, unknown>
+  outputSchema?: Record<string, unknown>
   description?: string
 }
 
@@ -19,12 +21,16 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 function parseTool(value: unknown): McpTool {
-  if (!record(value) || typeof value.name !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(value.name) ||
+  if (!record(value) || typeof value.name !== 'string' || !mcpToolName.test(value.name) ||
       !record(value.inputSchema) || value.inputSchema.type !== 'object' ||
       (value.description !== undefined && typeof value.description !== 'string')) {
     throw new DiscoveryError('MCP 工具定义无效。')
   }
   const tool: McpTool = { name: value.name, inputSchema: value.inputSchema }
+  if (value.outputSchema !== undefined) {
+    if (!record(value.outputSchema) || value.outputSchema.type !== 'object') throw new DiscoveryError('MCP 输出定义无效。')
+    tool.outputSchema = value.outputSchema
+  }
   if (typeof value.description === 'string') tool.description = value.description
   return tool
 }

@@ -33,13 +33,13 @@ export async function runMcp(command: McpCommand) {
       console.error(`${scope}范围未找到该 MCP 服务，请核对名称和 --project 选项。`)
       return 1
     }
-    if (command.action === 'tools') {
+    if (command.action === 'tools' || command.action === 'call') {
       if (target.transport !== 'stdio') {
-        console.error('当前仅支持查看本地 stdio 服务的工具，未连接 HTTP 服务。')
+        console.error('当前仅支持本地 stdio 工具，未连接 HTTP 服务。')
         return 1
       }
-      const { listLocalTools } = await import('./mcp-local.ts')
-      return await listLocalTools(target, root, scope)
+      const { runLocalMcp } = await import('./mcp-local.ts')
+      return await runLocalMcp(target, root, scope, command)
     }
     console.log(`${scope} MCP 配置  ·  ${describe(target)}`)
     if (!await confirmChange(adding ? '仅保存这项配置，不启动或连接服务。确认添加？' : '仅删除这项配置。确认删除？')) {

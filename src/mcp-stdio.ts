@@ -43,7 +43,14 @@ export function openStdio(options: Options) {
   let failure: StdioError | undefined
   const done = Promise.withResolvers<boolean>()
   const cancel = () => stop(cancelled)
-  const deadline = setTimeout(() => stop('MCP 服务响应超时'), timeoutMs)
+  const lifetime = new AbortController()
+  let deadline: NodeJS.Timeout | undefined
+  function setDeadline(ms?: number) {
+    lifetime.signal.throwIfAborted()
+    clearTimeout(deadline)
+    if (ms !== undefined) deadline = setTimeout(() => stop('MCP 服务响应超时'), ms)
+  }
+  setDeadline(timeoutMs)
   let grace: NodeJS.Timeout | undefined
   let terminate: NodeJS.Timeout | undefined
   let fallback: NodeJS.Timeout | undefined
@@ -51,6 +58,7 @@ export function openStdio(options: Options) {
   function stop(message: string) {
     if (failure) return
     failure = new StdioError(message)
+    lifetime.abort(failure)
     clearTimeout(deadline)
     signal?.removeEventListener('abort', cancel)
     for (const request of pending.values()) request.reject(failure)
@@ -147,6 +155,8 @@ export function openStdio(options: Options) {
   })
 
   return {
+    signal: lifetime.signal,
+    setDeadline,
     async request(method: string, params: Record<string, unknown>): Promise<unknown> {
       const id = nextId++
       send({ id, method, params })

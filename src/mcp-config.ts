@@ -8,7 +8,9 @@ export type McpCommand =
   | { action: 'add', project: boolean, server: McpServer }
   | { action: 'remove', project: boolean, name: string }
   | { action: 'tools', project: boolean, name: string }
+  | { action: 'call', project: boolean, name: string, tool: string, input: Record<string, unknown> }
 
+export const mcpToolName = /^[A-Za-z0-9_.-]{1,128}$/
 const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 const envName = /^[A-Za-z_][A-Za-z_0-9]*$/
 const headerName = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
@@ -72,6 +74,24 @@ export function parseMcpCommand([action = 'list', ...args]: string[]): McpComman
   }
   const name = args.shift()
   if (!name || !namePattern.test(name)) return
+  if (action === 'call') {
+    const project = args.at(-1) === '--project'
+    if (project) args.pop()
+    const [tool, json = '{}'] = args
+    if (!tool || !mcpToolName.test(tool) || tool === '--project' || args.length > 2 || Buffer.byteLength(json) > 32768) return
+    try {
+      const input: unknown = JSON.parse(json, (_key, value: unknown) => {
+        if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) {
+          throw new Error()
+        }
+        return value
+      })
+      if (record(input)) return { action, project, name, tool, input }
+    } catch {
+      return
+    }
+    return
+  }
   if (action === 'remove' || action === 'tools') {
     if (!args.length || (args.length === 1 && args[0] === '--project')) {
       return { action, name, project: !!args.length }

@@ -331,3 +331,14 @@ MCP 允许 Agent 通过统一协议发现和使用外部服务提供的工具。
 4. 例如服务返回 `docs.find`，客户端保留它的参数定义，只打印名称。没有 `tools/call`。正常结束、取消、超时和协议错误都会关闭标准输入，拒绝未完成的请求。服务拒绝退出时复用[进程树清理](../src/tools/process.ts)，无法确认进程退出时报告错误。
 
 运行 `node --test tests/mcp-stdio.test.ts tests/mcp-discovery.test.ts tests/mcp-tools.test.ts` 验证消息分帧、请求配对、授权、协商、分页和退出。
+
+## 第 30 步 · 本地 MCP 工具调用
+
+一次工具调用有两次独立的授权。启动服务让程序在本机运行。工具授权则对应指定工具和本次参数。用户可以在看到具体调用时停止，不发送执行请求。
+
+1. [参数入口](../src/mcp-config.ts)把 `mcp call docs docs.find '{"query":"会话恢复"}' --project` 解析成服务、工具、参数对象和范围。先检查对象格式及大小，再由[本地入口](../src/mcp-local.ts)显示程序信息，获准后完成握手。
+2. [工具发现](../src/mcp-discovery.ts)保留输入及可选的输出定义。[校验器](../src/mcp-schema.ts)把受支持的 JSON Schema 子集转换为本地检查函数，检查必填项、类型、嵌套对象、额外属性、数组、枚举、常量和边界。规则和数据限制深度与规模，不转换类型、不补默认值。`$ref`、正则和组合规则等未实现的约束会阻止调用。
+3. [调用模块](../src/mcp-call.ts)只选择当前连接公布的同名工具。输入通过校验后，[确认模块](../src/confirm.ts)再次询问。[传输层](../src/mcp-stdio.ts)在等待用户时暂停发现计时，断开连接会中断确认。批准后单独计时 30 秒，发送一次 `tools/call`，参数为 `{"name":"docs.find","arguments":{"query":"会话恢复"}}`。
+4. 按 [MCP 工具调用规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)区分 JSON-RPC 错误和工具报告的 `isError`。成功响应保留文本和 `structuredContent`，如果服务声明了 `outputSchema`，结构化结果必须存在且通过校验。终端隐藏已映射的环境变量值，转义控制字符，限制展示长度。失败后不自动重放请求，避免重复副作用。
+
+运行 `node --test tests/mcp-call.test.ts tests/mcp-schema.test.ts tests/mcp-config.test.ts tests/mcp-stdio.test.ts` 验证双重确认、参数和输出校验、调用次数及断开处理。

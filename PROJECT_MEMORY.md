@@ -169,3 +169,9 @@ Node.js 26.15.0 下 npm run check 通过，205 项中 204 项通过，1 项因 W
 mcp tools <名称> [--project] 仅连接一个明确批准的本地 stdio 服务。src/mcp-local.ts 负责启动预览、程序和配置复核、环境映射及清理。src/mcp-stdio.ts 实现按行 JSON-RPC、ID 配对、总计 10 秒的发现时限和关闭。src/mcp-discovery.ts 协商版本与能力，分页取得工具定义。终端只展示工具名称，不自动注册到 ask / chat，未实现 tools/call 或 HTTP 连接。
 
 Node.js 26.15.0 下 npm run check 通过，224 项中 223 项通过，1 项因 Windows 文件符号链接权限跳过。
+
+## 2026-12-16 · 第 30 步
+
+mcp call <服务> <工具> [JSON对象] [--project] 可手动调用本地 stdio 工具。src/mcp-local.ts 分开处理启动和执行审批。src/mcp-call.ts 按本次发现的工具定义检查参数与结构化结果，src/mcp-schema.ts 支持受限 JSON Schema 子集。发现限时 10 秒，等待用户确认时暂停，发送 tools/call 后单独限时 30 秒，不自动重试。尚未向 ask / chat 注册 MCP 工具，不支持 HTTP 调用。
+
+Node.js 26.15.0 下 npm run check 通过，236 项中 235 项通过，1 项因 Windows 文件符号链接权限跳过。

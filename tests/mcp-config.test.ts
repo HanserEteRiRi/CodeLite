@@ -6,6 +6,21 @@ import { parseMcpCommand, parseMcpConfig } from '../src/mcp-config.ts'
 const token = '${DOCS_TOKEN}'
 const remote = { name: 'docs', transport: 'http', url: 'https://example.com/mcp', headers: {} }
 
+await test('mcp call 只接收单个 JSON 对象，无参数默认空对象', () => {
+  const call = ['call', 'docs', 'docs.find']
+  assert.deepEqual(parseMcpCommand(call), {
+    action: 'call', name: 'docs', tool: 'docs.find', input: {}, project: false,
+  })
+  assert.deepEqual(parseMcpCommand([...call, '{"page":2}', '--project']), {
+    action: 'call', name: 'docs', tool: 'docs.find', input: { page: 2 }, project: true,
+  })
+  for (const args of [['call', 'docs'], ['call', 'docs', 'bad/name'], [...call, 'null'], [...call, '[]'],
+    [...call, '{"bad":1e999}'], [...call, '{"n":9007199254740993}'], [...call, '{'], [...call, '{}', '{}'],
+    [...call, '--project', '--project'], [...call, JSON.stringify({ a: 'x'.repeat(32768) })]]) {
+    assert.equal(parseArgs(['mcp', ...args]), 'invalid-mcp')
+  }
+})
+
 await test('MCP 推断传输类型，命令分隔符之后的选项原样传递', () => {
   assert.deepEqual(parseMcpCommand([]), { action: 'list', project: false })
   assert.deepEqual(parseMcpCommand(['list', '--project']), { action: 'list', project: true })
