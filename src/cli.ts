@@ -54,7 +54,7 @@ export const commands = {
   },
   mcp: {
     aliases: ['mcp'],
-    description: '离线管理 MCP 服务配置，不连接或启动服务',
+    description: '管理 MCP 配置或经确认后查看本地服务的工具',
     async run(args: string[]) {
       const { runMcp } = await import('./mcp-commands.ts')
       const command = parseMcpCommand(args)
@@ -185,6 +185,7 @@ export function formatHelp(): string {
   node src/main.ts mcp add <名称> [--project] [--env '键=\${VAR}'] -- <程序> [参数...]
   node src/main.ts mcp add <名称> [--project] [--header '键=\${VAR}'] --url <地址>
   node src/main.ts mcp remove <名称> [--project]
+  node src/main.ts mcp tools <名称> [--project]     确认后启动一个本地服务并列出工具
   可用 --protocol stdio 或 --protocol http 显式指定传输。变量只保存引用。
 
 项目指令

@@ -7,6 +7,7 @@ export type McpCommand =
   | { action: 'list', project: boolean }
   | { action: 'add', project: boolean, server: McpServer }
   | { action: 'remove', project: boolean, name: string }
+  | { action: 'tools', project: boolean, name: string }
 
 const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 const envName = /^[A-Za-z_][A-Za-z_0-9]*$/
@@ -71,7 +72,7 @@ export function parseMcpCommand([action = 'list', ...args]: string[]): McpComman
   }
   const name = args.shift()
   if (!name || !namePattern.test(name)) return
-  if (action === 'remove') {
+  if (action === 'remove' || action === 'tools') {
     if (!args.length || (args.length === 1 && args[0] === '--project')) {
       return { action, name, project: !!args.length }
     }

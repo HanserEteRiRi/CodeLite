@@ -35,7 +35,7 @@ function captureOutput() {
 
 const windows = process.platform === 'win32'
 
-function killTree(child: ChildProcess, done: (success: boolean) => void) {
+export function killTree(child: ChildProcess, done: (success: boolean) => void) {
   const pid = child.pid
   if (!pid || pid <= 1 || pid === process.pid) return done(false)
   try {

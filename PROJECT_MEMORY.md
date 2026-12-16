@@ -163,3 +163,9 @@ Node.js 26.15.0 下 npm run check 通过，191 项中 190 项通过，1 项因 W
 mcp list / add / remove 离线管理用户或 --project 目录下的 .code-lite/mcp.json。src/mcp-config.ts 统一校验 stdio 和 http 配置，变量只保存引用。src/mcp-commands.ts 显示摘要并确认增删，src/mcp-store.ts 用 mcp.json.tmp 独占写入，复核原始字节后改名。尚未接入 ask / chat，不能启动服务、解析凭据或发布工具。后续连接需独立授权。
 
 Node.js 26.15.0 下 npm run check 通过，205 项中 204 项通过，1 项因 Windows 文件符号链接权限跳过。
+
+## 2026-12-16 · 第 29 步
+
+mcp tools <名称> [--project] 仅连接一个明确批准的本地 stdio 服务。src/mcp-local.ts 负责启动预览、程序和配置复核、环境映射及清理。src/mcp-stdio.ts 实现按行 JSON-RPC、ID 配对、总计 10 秒的发现时限和关闭。src/mcp-discovery.ts 协商版本与能力，分页取得工具定义。终端只展示工具名称，不自动注册到 ask / chat，未实现 tools/call 或 HTTP 连接。
+
+Node.js 26.15.0 下 npm run check 通过，224 项中 223 项通过，1 项因 Windows 文件符号链接权限跳过。

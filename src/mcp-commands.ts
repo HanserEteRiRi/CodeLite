@@ -13,7 +13,8 @@ function describe(server: McpServer) {
 export async function runMcp(command: McpCommand) {
   const scope = command.project ? '项目' : '用户'
   try {
-    const { servers, save } = await readMcpConfig(command.project ? process.cwd() : homedir())
+    const root = command.project ? process.cwd() : homedir()
+    const { servers, save } = await readMcpConfig(root)
     if (command.action === 'list') {
       console.log(`${scope} MCP 配置  ·  ${servers.length} 项（仅查看，未连接）`)
       for (const server of servers) console.log(describe(server))
@@ -31,6 +32,14 @@ export async function runMcp(command: McpCommand) {
     if (!target) {
       console.error(`${scope}范围未找到该 MCP 服务，请核对名称和 --project 选项。`)
       return 1
+    }
+    if (command.action === 'tools') {
+      if (target.transport !== 'stdio') {
+        console.error('当前仅支持查看本地 stdio 服务的工具，未连接 HTTP 服务。')
+        return 1
+      }
+      const { listLocalTools } = await import('./mcp-local.ts')
+      return await listLocalTools(target, root, scope)
     }
     console.log(`${scope} MCP 配置  ·  ${describe(target)}`)
     if (!await confirmChange(adding ? '仅保存这项配置，不启动或连接服务。确认添加？' : '仅删除这项配置。确认删除？')) {

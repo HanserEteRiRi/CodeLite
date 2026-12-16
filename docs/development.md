@@ -320,3 +320,14 @@ MCP 允许 Agent 通过统一协议发现和使用外部服务提供的工具。
 4. 成功后 `mcp list --project` 显示 `docs`、`stdio` 和数量摘要。普通 `ask`、`chat` 不加载这些配置，不启动服务，也不会把服务信息写入模型提示词。
 
 运行 `node --test tests/mcp-config.test.ts tests/mcp-store.test.ts tests/mcp-cli.test.ts tests/ask.test.ts` 验证参数、文件边界、并发保存、敏感信息隐藏和对话隔离。
+
+## 第 29 步 · 本地 MCP 握手与工具发现
+
+工具发现回答的是“这个服务提供什么”。`mcp tools docs --project` 每次只检查一个经过确认的本地服务。最终的目录只显示在终端，不写入会话或模型工具表。
+
+1. [命令层](../src/mcp-commands.ts)按作用域查找 `docs`。[启动入口](../src/mcp-local.ts)解析程序路径，列出参数、工作目录和变量映射，请求一次确认。批准后重读配置，复核所选服务、程序和目录身份，按白名单构造环境。脚本参数对应的文件内容不在复核范围内。
+2. [传输层](../src/mcp-stdio.ts)直接启动子进程，在标准输入和输出之间交换换行分隔的 JSON-RPC 消息。每个请求分配一个数字 ID，响应按 ID 找回等待结果的调用，通知不占 ID。按字节拼完整行再解码，单帧最多 1 MiB。服务的诊断输出不转发到终端。详见 [MCP stdio 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)。
+3. [协议层](../src/mcp-discovery.ts)首先发 `initialize`，声明客户端信息和协议版本。接受 2025-11-25、2025-06-18、2025-03-26 或 2024-11-05。完成版本和能力检查后发 `notifications/initialized`。仅当服务声明工具能力时才请求 `tools/list`，后续请求带上一页的游标。最多 16 页、512 个工具，拒绝重复名称、循环游标和异常定义。参见 [MCP 连接生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)和[工具发现](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。
+4. 例如服务返回 `docs.find`，客户端保留它的参数定义，只打印名称。没有 `tools/call`。正常结束、取消、超时和协议错误都会关闭标准输入，拒绝未完成的请求。服务拒绝退出时复用[进程树清理](../src/tools/process.ts)，无法确认进程退出时报告错误。
+
+运行 `node --test tests/mcp-stdio.test.ts tests/mcp-discovery.test.ts tests/mcp-tools.test.ts` 验证消息分帧、请求配对、授权、协商、分页和退出。

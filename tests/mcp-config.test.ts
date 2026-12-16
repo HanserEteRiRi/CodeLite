@@ -24,12 +24,15 @@ await test('MCP 推断传输类型，命令分隔符之后的选项原样传递'
     },
   })
   assert.deepEqual(parseMcpCommand(['remove', 'local', '--project']), { action: 'remove', project: true, name: 'local' })
+  assert.deepEqual(parseMcpCommand(['tools', 'local']), { action: 'tools', project: false, name: 'local' })
+  assert.deepEqual(parseMcpCommand(['tools', 'local', '--project']), { action: 'tools', project: true, name: 'local' })
 })
 
 await test('MCP 拒绝无效名称、混用传输、重复选项与明文凭据映射', () => {
   const http = ['--url', remote.url]
   for (const args of [
     ['list', '--all'], ['list', '--project', '--project'], ['add'], ['remove', 'x', '--url'],
+    ['tools'], ['tools', '--project'], ['tools', 'x', '--all'], ['tools', 'x', '--project', '--project'],
     ['add', '../x', ...http], ['add', 'x\n', ...http], ['add', 'x', '--'], ['add', 'x', '--', ' '],
     ['add', 'x', ...http, '--', 'node'], ['add', 'x', ...http, ...http], ['add', 'x', '--protocol', 'stdio', ...http],
     ['add', 'x', '--protocol', 'http', '--', 'node'], ['add', 'x', '--protocol', 'other', ...http],
