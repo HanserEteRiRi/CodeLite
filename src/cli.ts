@@ -1,4 +1,5 @@
 import pkg from '../package.json' with { type: 'json' }
+import { parseMcpCommand } from './mcp-config.ts'
 
 export interface OnlineFlags {
   instructions: boolean
@@ -51,6 +52,15 @@ export const commands = {
       return runTerminalChat(flag === '--save' ? {} : id ? { resume: id } : undefined, flags)
     },
   },
+  mcp: {
+    aliases: ['mcp'],
+    description: '离线管理 MCP 服务配置，不连接或启动服务',
+    async run(args: string[]) {
+      const { runMcp } = await import('./mcp-commands.ts')
+      const command = parseMcpCommand(args)
+      return command ? runMcp(command) : 1
+    },
+  },
   skills: {
     aliases: ['skills'],
     description: '离线管理本地技能包和查看参考资料',
@@ -71,7 +81,8 @@ export const commands = {
 } satisfies Record<string, Command>
 
 type CommandName = keyof typeof commands
-type ParseResult = CommandName | 'unknown' | 'too-many' | 'missing-prompt' | 'missing-session' | 'invalid-sessions' | 'invalid-skills'
+type ParseResult = CommandName | 'unknown' | 'too-many' | 'missing-prompt' | 'missing-session'
+  | 'invalid-sessions' | 'invalid-skills' | 'invalid-mcp'
 
 const aliases = new Map<string, CommandName>()
 for (const name of Object.keys(commands) as CommandName[]) {
@@ -117,6 +128,7 @@ export function parseArgs(args: string[]): ParseResult {
     if (args.length > 3) return 'too-many'
     return args[2]?.trim() ? 'chat' : 'missing-session'
   }
+  if (arg === 'mcp') return parseMcpCommand(args.slice(1)) ? 'mcp' : 'invalid-mcp'
   if (arg === 'skills') return parseSkillCommand(args.slice(1)) ? 'skills' : 'invalid-skills'
   if (arg === 'sessions') {
     if (args.length === 1 || (args[1] === 'list' && args.length === 2)) return 'sessions'
@@ -169,6 +181,11 @@ export function formatHelp(): string {
   node src/main.ts skills show <名称> [references/文件]   本地查看正文或参考资料
   node src/main.ts skills add <目录或 SKILL.md> [--name 名称] [--project]
   node src/main.ts skills remove <名称> [--project]   默认操作用户目录
+  node src/main.ts mcp [list] [--project]           只查看所选范围，默认用户目录
+  node src/main.ts mcp add <名称> [--project] [--env '键=\${VAR}'] -- <程序> [参数...]
+  node src/main.ts mcp add <名称> [--project] [--header '键=\${VAR}'] --url <地址>
+  node src/main.ts mcp remove <名称> [--project]
+  可用 --protocol stdio 或 --protocol http 显式指定传输。变量只保存引用。
 
 项目指令
   交互启动时可选择是否发送工作区 AGENTS.md。管道输入默认跳过。

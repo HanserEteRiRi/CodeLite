@@ -157,3 +157,9 @@ skills list / show 提供离线查看，ask 和 chat 使用 --skills 启用技�
 skills add / remove 默认管理用户技能，--project 指向工作区。src/skill-package.ts 预览并复核全包，安装不覆盖已有目录，卸载按清单逐项删除。skills show <名称> references/文件 可离线查看参考资料。src/tools/load-skill.ts 记录本轮成功加载的技能，每轮由 src/ask.ts 清空。read_skill_reference 单独确认后读取当前版本的文本资料，正文摘要仍须匹配。没有自动执行脚本的入口。
 
 Node.js 26.15.0 下 npm run check 通过，191 项中 190 项通过，1 项因 Windows 文件符号链接权限跳过。
+
+## 2026-12-16 · 第 28 步
+
+mcp list / add / remove 离线管理用户或 --project 目录下的 .code-lite/mcp.json。src/mcp-config.ts 统一校验 stdio 和 http 配置，变量只保存引用。src/mcp-commands.ts 显示摘要并确认增删，src/mcp-store.ts 用 mcp.json.tmp 独占写入，复核原始字节后改名。尚未接入 ask / chat，不能启动服务、解析凭据或发布工具。后续连接需独立授权。
+
+Node.js 26.15.0 下 npm run check 通过，205 项中 204 项通过，1 项因 Windows 文件符号链接权限跳过。

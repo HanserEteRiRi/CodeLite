@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, opendir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { readInstructionBytes } from './instruction-file.ts'
-import { checkedDirectory, descriptionOf, validName, validSkillPart } from './skills.ts'
+import { checkedDirectory, readInstructionBytes } from './instruction-file.ts'
+import { descriptionOf, validName, validSkillPart } from './skills.ts'
 
 type Change = { action: 'add', source: string, name?: string } | { action: 'remove', name: string }
 type Entry = { path: string, data?: Buffer }

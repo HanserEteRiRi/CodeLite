@@ -1,4 +1,4 @@
-import { createInterface } from 'node:readline'
+import { confirmChange } from './confirm.ts'
 import { deleteSession, listSessions, readSessionTranscript, renameSession } from './session-store.ts'
 
 type Entry = Awaited<ReturnType<typeof listSessions>>['sessions'][number]
@@ -21,19 +21,6 @@ export async function resolveTitle(title: string) {
     console.error(matches.length ? '有多个同名会话，请用 chat --resume <ID> 指定。' : '未找到此标题，请运行 sessions 查看当前工作区的会话。')
   } catch {
     console.error('无法读取本机会话目录，请检查访问权限。')
-  }
-}
-
-async function confirmDelete(entry: Entry) {
-  console.log(formatSession(entry))
-  const lines = createInterface({ input: process.stdin, output: process.stdout, historySize: 0 })
-  lines.on('SIGINT', () => lines.close())
-  try {
-    process.stdout.write('永久删除这份本机日志及标题？其他分支和工作区文件不受影响。 [y/N] ')
-    for await (const line of lines) return /^(y|yes)$/i.test(line.trim())
-    return false
-  } finally {
-    lines.close()
   }
 }
 
@@ -65,7 +52,8 @@ export async function runSessions(action = 'list', id?: string, title?: string) 
       console.error('未找到会话，请运行 sessions 核对当前工作区的完整 ID。')
       return 1
     }
-    if (!await confirmDelete(entry)) {
+    console.log(formatSession(entry))
+    if (!await confirmChange('永久删除这份本机日志及标题？其他分支和工作区文件不受影响。')) {
       console.log('已取消删除。')
       return 0
     }

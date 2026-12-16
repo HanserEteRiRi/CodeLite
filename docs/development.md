@@ -309,3 +309,14 @@ Agent 可以保留工具交回的原始结果，同时为模型准备一份较�
 3. 例如正文提及 `references/guide.md`，模型提交 `{"name":"check-entry","path":"references/guide.md"}`。用户确认本次发送后，[技能目录](../src/skills.ts) 复核原技能来源与主文件摘要，逐级检查目录，只读取指定参考文件的当前版本。结果按调用 ID 回到模型，大结果继续使用现有预览和分页机制。参考资料未在发现阶段做快照，技能工具不执行脚本。
 
 运行 `node --test tests/skill-package.test.ts tests/skills.test.ts tests/cli.test.ts tests/ask.test.ts` 验证清单、变更检测、安装范围、越界处理及每轮审批。
+
+## 第 28 步 · MCP 服务配置管理
+
+MCP 允许 Agent 通过统一协议发现和使用外部服务提供的工具。本步将服务登记与运行授权分开。配置描述如何找到服务，保存后不会改变对话的工具目录。
+
+1. 例如 `mcp add docs --project -- node ./server.js` 进入[命令解析](../src/cli.ts)。[配置模块](../src/mcp-config.ts)把 `--` 后的程序和参数存成两个字段，推断 `stdio`。提供 `--url` 则推断 `http`。可选的 `--protocol` 必须与推断结果一致。命令行与本地文件共用同一套校验。
+2. [命令处理](../src/mcp-commands.ts)只读取工作区的 `.code-lite/mcp.json`。省略 `--project` 则只读取用户主目录。文件格式为 `{"version":1,"servers":[]}`。两个范围各自维护服务列表，避免将用户的请求头或环境变量混入同名项目配置。环境变量映射和请求头仅保留引用，不解析真实值。
+3. [存储模块](../src/mcp-store.ts)返回服务列表和保存函数。用户确认后，先独占创建同目录的 `mcp.json.tmp`，写入并复核内容。原文件仍与预览时的字节一致才改名替换。临时文件兼作写锁，遇到其他写入或遗留文件时提示用户检查。文件上限 256 KiB，链接、无效 UTF-8 或未知结构一律拒绝。
+4. 成功后 `mcp list --project` 显示 `docs`、`stdio` 和数量摘要。普通 `ask`、`chat` 不加载这些配置，不启动服务，也不会把服务信息写入模型提示词。
+
+运行 `node --test tests/mcp-config.test.ts tests/mcp-store.test.ts tests/mcp-cli.test.ts tests/ask.test.ts` 验证参数、文件边界、并发保存、敏感信息隐藏和对话隔离。

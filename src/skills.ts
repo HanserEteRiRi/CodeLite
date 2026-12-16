@@ -1,7 +1,7 @@
 import { lstat, readdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { readInstructionFile } from './instruction-file.ts'
+import { checkedDirectory, readInstructionFile } from './instruction-file.ts'
 
 export interface SkillInfo {
   name: string
@@ -47,12 +47,6 @@ export function descriptionOf(name: string, text: string) {
   const description = fields.get('description')?.trim() || fallback
   if ([...description].length > 256) throw new Error()
   return description
-}
-
-export async function checkedDirectory(parent: string, name: string) {
-  const path = join(parent, name)
-  if (!(await lstat(path)).isDirectory() || await realpath(path) !== path) throw new Error()
-  return path
 }
 
 async function skillDirectory(root: string) {

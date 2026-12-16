@@ -107,6 +107,29 @@ node $codeLite skills remove check-entry --project
 
 安装和卸载均可离线运行。确认前请检查目标和清单，按回车取消。**即使传入的是 `SKILL.md`，也会复制所在目录的全部内容，包括隐藏文件。** 请只选专用的技能目录。每包最多 16 MiB、256 个文件和目录合计、12 层，不支持链接。安装保留 `scripts/`、`assets/` 等附件，不保留原文件权限，也不会自动执行脚本。
 
+## 管理 MCP 服务配置
+
+MCP 是让助手接入外部工具的协议。目前可在本机登记、列出和删除服务，**还不能在对话中调用这些服务**。以下操作不需要模型密钥，不启动程序，也不连接网络。
+
+下面把一个本地程序登记到当前项目，再查看和移除它。把 `server.js` 换成自己的服务入口。`--` 之后的内容全部作为程序名和参数保存。
+
+```powershell
+node $codeLite mcp add docs --project -- node ./server.js
+node $codeLite mcp list --project
+node $codeLite mcp remove docs --project
+```
+
+省略 `--project` 可管理用户主目录中的配置。下面的示例用 HTTPS 地址登记一个用户级服务，并在请求头中引用环境变量。
+
+```powershell
+node $codeLite mcp add docs --url https://example.com/mcp --header 'Authorization=Bearer ${DOCS_TOKEN}'
+node $codeLite mcp list
+```
+
+- 增删前核对范围、名称和传输方式。输入 `y` 确认，回车取消。每次只查看或修改所选目录下的 `.code-lite/mcp.json`，同一文件内不覆盖同名项。
+- 本地程序使用 `stdio`，可加 `--env 'API_KEY=${DOCS_TOKEN}'`。地址使用 `http` 传输，远程地址要求 HTTPS，仅本机回环地址可用明文 HTTP。地址不能包含账号、密码、查询参数或片段。
+- 请保留示例中的单引号。变量引用按原样保存，管理命令不会读取变量值。**程序参数和地址会以明文写入配置，请勿在其中填写密钥。** 列表只显示名称、传输方式和数量摘要。
+
 ## 对话命令
 
 | 输入 | 作用 |

@@ -872,6 +872,18 @@ await test('会话中批准修改 AGENTS.md 后仍使用启动快照，下次启
   assert.doesNotMatch(next.requests[3]!.system, /启动版本规则/)
 })
 
+await test('普通对话不启动已配置的 MCP 服务，也不向模型发布其配置', async t => {
+  const run = await fixture(t, 'normal', [{ text: '普通答复' }])
+  const { cwd, code, output } = await run('y\n', 'mcp', 'add', 'private-fixture', '--project', '--',
+    process.execPath, '-e', "require('node:fs').writeFileSync('mcp-started', 'fixture-only')")
+  assert.equal(code, 0, output)
+  const chat = await run('你好\n', 'chat')
+  assert.equal(chat.code, 0, chat.output)
+  assert.equal(chat.requests.length, 1)
+  assert.doesNotMatch(JSON.stringify(chat.requests), /private-fixture|mcp-started|fixture-only/)
+  await assert.rejects(readFile(join(cwd, 'mcp-started')), { code: 'ENOENT' })
+})
+
 async function installFixtureSkill(root: string, body: string, name = 'check-entry') {
   const dir = join(root, '.code-lite', 'skills', name)
   await mkdir(dir, { recursive: true })

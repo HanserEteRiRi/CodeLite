@@ -1,8 +1,8 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
 import type { SkillCommand } from './cli.ts'
+import { confirmChange } from './confirm.ts'
 import { prepareSkillChange, SkillPackageError } from './skill-package.ts'
 import { discoverSkills, type SkillInfo } from './skills.ts'
 
@@ -14,18 +14,6 @@ export async function localSkills() {
   const catalog = await discoverSkills(process.cwd())
   if (catalog.skipped) console.error(`已跳过 ${catalog.skipped} 个无效或不可读的技能项。`)
   return catalog
-}
-
-async function confirmChange(adding: boolean) {
-  const lines = createInterface({ input: process.stdin, output: process.stdout, historySize: 0 })
-  lines.on('SIGINT', () => lines.close())
-  try {
-    process.stdout.write(adding ? '安装整个目录及其中的附件？ [y/N] ' : '永久删除上列技能包及其附件？ [y/N] ')
-    for await (const line of lines) return /^(y|yes)$/i.test(line.trim())
-    return false
-  } finally {
-    lines.close()
-  }
 }
 
 function visiblePath(path: string) {
@@ -42,7 +30,7 @@ async function changePackage(command: Extract<SkillCommand, { action: 'add' | 'r
     if (adding) console.log('源目录  ' + visiblePath(plan.directory))
     console.log('目标目录  ' + visiblePath(join(root, '.code-lite', 'skills', plan.name)))
     for (const path of plan.files) console.log('  ' + path)
-    if (!await confirmChange(adding)) {
+    if (!await confirmChange(adding ? '安装整个目录及其中的附件？' : '永久删除上列技能包及其附件？')) {
       console.log('已取消。')
       return 0
     }

@@ -1,9 +1,16 @@
 import { createHash } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
 import { constants, lstat, open, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 
 const maxBytes = 32768
 const normalize = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path
+
+export async function checkedDirectory(parent: string, name: string) {
+  const path = join(parent, name)
+  if (!(await lstat(path)).isDirectory() || await realpath(path) !== path) throw new Error()
+  return path
+}
 
 function unchanged(before: BigIntStats, current: BigIntStats) {
   return current.isFile() && current.nlink === 1n &&
