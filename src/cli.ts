@@ -1,9 +1,10 @@
 import pkg from '../package.json' with { type: 'json' }
-import { parseMcpCommand } from './mcp-config.ts'
+import { parseMcpCommand, serverNamePattern } from './mcp-config.ts'
 
 export interface OnlineFlags {
   instructions: boolean
   skills: boolean
+  mcp?: { name: string, project: boolean }[]
 }
 
 interface Command {
@@ -149,9 +150,18 @@ export function parseInvocation(argv: string[]) {
   let index = 1
   // 只识别紧跟命令的开关，标题、会话 ID 和离线命令的参数保持原样。
   if (argv[0] === 'chat' || argv[0] === 'ask') {
-    while (argv[index] === '--instructions' || argv[index] === '--skills') {
-      if (argv[index] === '--instructions') flags.instructions = true
-      else flags.skills = true
+    while (index < argv.length) {
+      const option = argv[index]
+      if (option === '--instructions') flags.instructions = true
+      else if (option === '--skills') flags.skills = true
+      else if (option === '--mcp' || option === '--project-mcp') {
+        const name = argv[++index]
+        if (!name || !serverNamePattern.test(name) || flags.mcp?.some(item => item.name === name)) {
+          return { command: 'invalid-mcp' as const, args: [], ...flags }
+        }
+        flags.mcp ??= []
+        flags.mcp.push({ name, project: option === '--project-mcp' })
+      } else break
       index++
     }
   }
@@ -168,8 +178,8 @@ export function formatHelp(): string {
 
 用法
   node src/main.ts [选项]
-  node src/main.ts ask [--instructions] [--skills] "你的问题"
-  node src/main.ts chat [--instructions] [--skills]
+  node src/main.ts ask [--instructions] [--skills] [--mcp 名称] "你的问题"
+  node src/main.ts chat [--instructions] [--skills] [--project-mcp 名称]
   node src/main.ts chat --save          在用户目录以明文保存会话
   node src/main.ts chat --resume <ID>   从已保存的会话继续，另存为新会话
   node src/main.ts chat --resume-title "标题"   从唯一匹配的标题继续
@@ -193,6 +203,8 @@ export function formatHelp(): string {
   交互启动时可选择是否发送工作区 AGENTS.md。管道输入默认跳过。
   在 ask 或 chat 后紧跟 --instructions 表示同意本次发送，如 chat --instructions --save。
   加 --skills 允许发送技能名称和简介。模型请求加载正文时需单独批准。
+  ask 和 chat 均可用 --mcp 名称 选择用户服务，--project-mcp 名称 选择项目服务。
+  可重复选择不同名的本地服务。启动和每次调用分别确认。
 
 选项
 ${options.join('\n')}`

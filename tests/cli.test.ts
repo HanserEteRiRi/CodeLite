@@ -78,6 +78,20 @@ await test('技能开关与项目指令可组合，不能从标题或离线命�
   assert.equal(parseInvocation(['skills', 'list', 'extra']).command, 'invalid-skills')
 })
 
+await test('在线 MCP 选择明确区分来源、支持组合，不从任务或恢复标题解析', () => {
+  assert.deepEqual(parseInvocation(['chat', '--mcp', 'docs', '--skills', '--project-mcp', 'repo', '--save']), {
+    command: 'chat', args: ['--save'], instructions: false, skills: true,
+    mcp: [{ name: 'docs', project: false }, { name: 'repo', project: true }],
+  })
+  assert.equal(parseInvocation(['ask', '--project-mcp', 'docs']).command, 'missing-prompt')
+  assert.equal(parseInvocation(['chat', '--resume-title', '--mcp']).mcp, undefined)
+  assert.equal(parseInvocation(['ask', '说明 --mcp docs']).mcp, undefined)
+  for (const args of [['--mcp'], ['--project-mcp', '../bad'], ['--mcp', '--save'],
+    ['--mcp', 'docs', '--project-mcp', 'docs'], ['--mcp', 'docs', '--mcp', 'docs']]) {
+    assert.equal(parseInvocation(['chat', ...args]).command, 'invalid-mcp')
+  }
+})
+
 await test('技能管理命令只接受对应的参数且禁止重复选项', () => {
   for (const args of [
     ['add', './review'], ['add', './SKILL.md', '--name', 'review', '--project'],

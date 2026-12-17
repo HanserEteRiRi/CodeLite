@@ -6,6 +6,7 @@ import { DEFAULT_CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, type ContextBudget, type Tok
 import { createResultProjection } from './core/result-budget.ts'
 import { createToolRegistry } from './core/tools.ts'
 import { replayTurn, type ToolCall, type TurnEvent } from './core/turn.ts'
+import type { AgentMcpTool } from './mcp-agent.ts'
 import { openSessionLog, type SessionEventType } from './session-store.ts'
 import { askUserTool } from './tools/ask-user.ts'
 import { createCommandTool } from './tools/command.ts'
@@ -68,6 +69,7 @@ const schemas: Record<string, Anthropic.Tool['input_schema']> = {
 }
 
 interface AskOptions {
+  mcpTools?: readonly AgentMcpTool[]
   skills?: SkillAccess
   projectInstructions?: string
   signal: AbortSignal
@@ -91,12 +93,15 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
   const root = process.cwd()
   const store = createResultStore()
   const skills = options.skills && createSkillTools(options.skills)
+  const external = options.mcpTools ?? []
+  const inputs = new Map(external.map(tool => [tool.name, tool.inputSchema]))
   const { catalog, executeTool, compactableTools } = createToolRegistry([
     askUserTool, ...await createFileTools(root), await createCommandTool(root), store.tool,
     ...(skills?.tools ?? []),
+    ...external,
   ])
   const tools = catalog.map(tool => {
-    const input_schema = schemas[tool.name]
+    const input_schema = inputs.get(tool.name) ?? schemas[tool.name]
     if (!input_schema) throw new Error('工具缺少参数声明')
     return { ...tool, input_schema }
   })

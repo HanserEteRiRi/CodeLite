@@ -9,6 +9,7 @@ import { runDemo } from './demo.ts'
 import { readProjectInstructions } from './project-instructions.ts'
 import { runSessions } from './session-commands.ts'
 import { localSkills, skillLabel } from './skill-commands.ts'
+import { openAgentMcp } from './mcp-agent.ts'
 
 function plainText(text: string) {
   const plain = stripVTControlCharacters(text).replaceAll('\r\n', '\n')
@@ -49,6 +50,7 @@ function createRenderer() {
         return display(`  进度  ${event.text}`)
       case 'tool.requested':
         tools.set(event.call.id, event.call.name)
+        if (event.call.name.startsWith('mcp__')) return display('  请求外部工具  ' + event.call.name)
         return display(`  调用  ${event.call.name} ${JSON.stringify(event.call.input)}`)
       case 'tool.result': {
         const status = { success: '成功', denied: '拒绝', cancelled: '取消', error: '失败' }
@@ -179,9 +181,10 @@ async function runTerminal(
   lines.once('close', () => { closed = true })
   lines.on('SIGINT', cancel)
   process.once('SIGINT', cancel)
+  process.once('SIGTERM', cancel)
 
-  async function readLine(prompt: string): Promise<string | undefined> {
-    if (signal.aborted) return
+  async function readLine(prompt: string, connection?: AbortSignal): Promise<string | undefined> {
+    if (signal.aborted || connection?.aborted) return
     if (!answers) {
       if (closed) return
       if (lines.line) {
@@ -189,22 +192,35 @@ async function runTerminal(
         lines.write(null, { ctrl: true, name: 'u' })
       }
       return new Promise(resolve => {
-        const finish = () => resolve(undefined)
-        lines.once('close', finish)
-        lines.question(prompt, answer => {
+        function finish(answer?: string) {
           lines.off('close', finish)
+          connection?.removeEventListener('abort', disconnected)
           resolve(answer)
-        })
+        }
+        const disconnected = () => finish()
+        lines.once('close', finish)
+        connection?.addEventListener('abort', disconnected, { once: true })
+        if (connection) lines.question(prompt, { signal: connection }, finish)
+        else lines.question(prompt, finish)
       })
     }
     process.stdout.write(prompt)
-    const answer = await answers.next()
-    console.log()
-    if (!signal.aborted && !answer.done) return answer.value
+    // 服务意外结束时放弃这次确认，迟到的回答不能转作下一次调用的许可。
+    const disconnected = Promise.withResolvers<void>()
+    const stopWaiting = () => disconnected.resolve()
+    connection?.addEventListener('abort', stopWaiting, { once: true })
+    try {
+      const answer = await Promise.race([answers.next(), disconnected.promise])
+      console.log()
+      if (!signal.aborted && answer && !answer.done) return answer.value
+    } finally {
+      connection?.removeEventListener('abort', stopWaiting)
+    }
   }
 
-  async function confirm(prompt: string): Promise<'once' | 'deny'> {
-    const answer = await readLine(`  ${prompt} [y/N] `)
+  async function confirm(prompt: string, connection?: AbortSignal): Promise<'once' | 'deny'> {
+    const answer = await readLine(`  ${prompt} [y/N] `, connection)
+    connection?.throwIfAborted()
     return answer && /^(y|yes)$/i.test(answer.trim()) ? 'once' : 'deny'
   }
 
@@ -220,6 +236,7 @@ async function runTerminal(
   }
   const render = createRenderer()
   const shared = { signal, reviewEdit, reviewCommand }
+  let mcp: Awaited<ReturnType<typeof openAgentMcp>> | undefined
   try {
     if (config) {
       display(`CodeLite · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
@@ -304,6 +321,14 @@ async function runTerminal(
         } else display('未发现可用技能，本次不启用 load_skill。')
         if (signal.aborted) return 130
       }
+      if (flags?.mcp?.length) {
+        mcp = await openAgentMcp(flags.mcp, {
+          signal, display,
+          confirm: async (question, connection) => await confirm(question, connection) === 'once',
+        })
+        options.mcpTools = mcp.tools
+        if (signal.aborted) return 130
+      }
       if (prompt === undefined) {
         if (config.autoCompact) display('自动摘要已开启，输入预算达到 85% 时可能额外请求一次模型并产生费用。')
         const chat = await createChat(config, options, save).catch((error: unknown) => {
@@ -337,8 +362,13 @@ async function runTerminal(
     display('\n临时工作区已清理。')
     if (turn.status === 'cancelled') return 130
     return turn.status === 'completed' ? 0 : 1
+  } catch (error) {
+    if (signal.aborted) return 130
+    throw error
   } finally {
+    await mcp?.close()
     process.off('SIGINT', cancel)
+    process.off('SIGTERM', cancel)
     lines.close()
   }
 }

@@ -11,7 +11,7 @@ export type McpCommand =
   | { action: 'call', project: boolean, name: string, tool: string, input: Record<string, unknown> }
 
 export const mcpToolName = /^[A-Za-z0-9_.-]{1,128}$/
-const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
+export const serverNamePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 const envName = /^[A-Za-z_][A-Za-z_0-9]*$/
 const headerName = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const reservedHeaders = new Set([
@@ -49,7 +49,7 @@ function validMapping(value: unknown, header: boolean) {
 }
 
 function isServer(value: unknown): value is McpServer {
-  if (!record(value) || typeof value.name !== 'string' || !namePattern.test(value.name)) return false
+  if (!record(value) || typeof value.name !== 'string' || !serverNamePattern.test(value.name)) return false
   if (value.transport === 'http') {
     return Object.keys(value).length === 4 && validURL(value.url) && validMapping(value.headers, true)
   }
@@ -73,7 +73,7 @@ export function parseMcpCommand([action = 'list', ...args]: string[]): McpComman
     return
   }
   const name = args.shift()
-  if (!name || !namePattern.test(name)) return
+  if (!name || !serverNamePattern.test(name)) return
   if (action === 'call') {
     const project = args.at(-1) === '--project'
     if (project) args.pop()

@@ -342,3 +342,15 @@ MCP 允许 Agent 通过统一协议发现和使用外部服务提供的工具。
 4. 按 [MCP 工具调用规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)区分 JSON-RPC 错误和工具报告的 `isError`。成功响应保留文本和 `structuredContent`，如果服务声明了 `outputSchema`，结构化结果必须存在且通过校验。终端隐藏已映射的环境变量值，转义控制字符，限制展示长度。失败后不自动重放请求，避免重复副作用。
 
 运行 `node --test tests/mcp-call.test.ts tests/mcp-schema.test.ts tests/mcp-config.test.ts tests/mcp-stdio.test.ts` 验证双重确认、参数和输出校验、调用次数及断开处理。
+
+## 第 31 步 · 把本地 MCP 工具接入 Agent 循环
+
+动态注册让同一个 Agent 循环能使用不同服务。每个工具包含两部分。模型收到名称、描述和输入规则，本机保留调用原服务所需的连接和函数。模型只需选择工具并提供参数。
+
+1. [命令解析](../src/cli.ts)只在 `ask` 和 `chat` 开头识别 `--mcp` 与 `--project-mcp`。[终端](../src/terminal.ts)逐个征求启动和发送定义的许可，复用[本地连接](../src/mcp-local.ts)的配置复核、环境隔离与握手。每个服务独立处理，未选中的服务不会启动。
+2. [MCP 适配器](../src/mcp-agent.ts)检查输入和输出规则，为工具生成模型可用的名称。常规名称如 `mcp__docs__find`，遇到点号、超长或分隔符歧义时追加稳定摘要。调用时闭包保留原工具名，无需拆分模型名称。定义合计限制 128 KiB，跳过不支持或含映射变量值的定义。
+3. [会话入口](../src/ask.ts)把动态工具与内置工具一起注册。[模型适配器](../src/anthropic.ts)将服务的输入定义作为 `input_schema`，与其余工具一起计入请求预算。工具描述与输出不能改变权限。参见 [Anthropic 工具声明](https://platform.claude.com/docs/en/agents-and-tools/tool-use/implement-tool-use)。
+4. 例如模型请求 `mcp__docs__find`，输入 `{"query":"会话恢复"}`。[调用模块](../src/mcp-call.ts)按本次发现的规则校验参数，终端显示来源、原名和参数。获准后才向同一连接发送 [MCP tools/call](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。结果经过输出检查和脱敏，按原调用 ID 作为 `tool_result` 回到模型。拒绝或错误同样配对，超长结果沿用预览与分页。
+5. 工具列表在会话内固定。发现限时 10 秒，空闲和等待确认不计时，每次执行单独限时 30 秒。跨轮复用连接，退出或发生异常时清理。恢复历史不恢复服务连接和审批。
+
+运行 `node --test tests/ask.test.ts tests/cli.test.ts tests/mcp*.test.ts` 检查作用域、协议、审批、调用配对、故障隔离和资源回收。

@@ -111,11 +111,11 @@ async function fixture(t: TestContext, mode: Mode, chat?: Step[], window?: strin
   await once(server, 'listening')
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
-  return async function run(input: string, ...args: string[]) {
+  const run = async (input: string | { keepOpen: string }, ...args: string[]) => {
     const child = spawn(process.execPath, [entry, ...args], {
       cwd, timeout: 15000, windowsHide: true,
       env: {
-        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, MCP_SOURCE: 'private-mcp-value',
         HOME: temp, USERPROFILE: temp, TEMP: temp, TMP: temp, TMPDIR: temp,
         ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`,
         ANTHROPIC_API_KEY: mode === 'missing' ? '' : apiKey,
@@ -128,13 +128,162 @@ async function fixture(t: TestContext, mode: Mode, chat?: Step[], window?: strin
     for (const stream of [child.stdout, child.stderr]) {
       stream.setEncoding('utf8').on('data', (chunk: string) => { output += chunk })
     }
-    child.stdin.end(input)
+    if (typeof input === 'string') child.stdin.end(input)
+    else child.stdin.write(input.keepOpen)
     const [code] = await once(child, 'close') as [number | null]
     assert.notEqual(code, null, output)
     assert.ok(!output.includes(apiKey))
     assert.deepEqual((await readdir(temp)).filter(name => name.startsWith('codelite-results-')), [])
     return { code, output, requests: bodies.map(body => JSON.parse(body) as RequestBody), cwd, temp }
   }
+  return Object.assign(run, { cwd, temp })
+}
+
+const findSchema = {
+  type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false,
+}
+const findName = 'mcp__docs__find'
+function findDocs(query: string | number, id = toolId): Reply {
+  return { text: '查资料', calls: [{ id, name: findName, input: { query } }] }
+}
+
+async function runMcp(t: TestContext, script: Step[], input: string | { keepOpen: string }, ...args: string[]) {
+  const run = await fixture(t, 'normal', script)
+  const path = join(run.temp, 'server.cjs')
+  await writeFile(path, String.raw`
+    const mark = value => require('node:fs').appendFileSync('trace', JSON.stringify(value) + '\n')
+    mark(process.argv[2])
+    if (process.argv[2] === 'broken') process.exit(1)
+    const lines = require('node:readline').createInterface({ input: process.stdin })
+    lines.on('close', () => mark('closed'))
+    lines.on('line', line => {
+      const { id, method, params } = JSON.parse(line)
+      if (method === 'notifications/initialized') return
+      const reply = { jsonrpc: '2.0', id }
+      if (method === 'initialize') {
+        reply.result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} },
+          serverInfo: { name: 'fixture', version: '1' } }
+      } else if (method === 'tools/list') {
+        const inputSchema = ${JSON.stringify(findSchema)}
+        const name = process.argv[2] === 'dotted' ? 'docs.find' : 'find'
+        if (process.argv[2] === 'disconnect') setTimeout(() => process.exit(1), 750)
+        reply.result = { tools: [
+          { name, inputSchema, description: '查询测试资料' },
+          { name: 'private', inputSchema, description: process.env.KEY },
+          { name: 'unsupported', inputSchema: { type: 'object', anyOf: [] } },
+        ] }
+      } else {
+        mark(params)
+        if (params.arguments.query === 'rpc') reply.error = { code: -32603, message: process.env.KEY }
+        else if (params.arguments.query === 'large') reply.result = {
+          content: [{ type: 'text', text: '长结果开头' + '字'.repeat(10000) + '长结果末尾' }],
+        }
+        else reply.result = { content: [{ type: 'text', text: '命中文本 ' + process.env.KEY }],
+          structuredContent: { answer: '结构化答案' } }
+      }
+      console.log(JSON.stringify(reply))
+    })
+  `)
+  await writeFile(join(run.cwd, 'trace'), '')
+  for (const root of [run.temp, run.cwd]) {
+    const scope = root === run.temp ? 'user' : 'project'
+    const servers = ['docs', 'broken', 'dotted', 'disconnect'].map(name => ({
+      name, command: 'node', transport: 'stdio', env: { KEY: '${MCP_SOURCE}' },
+      args: [path, name === 'docs' ? scope : name, 'private-launch-arg'],
+    }))
+    await mkdir(join(root, '.code-lite'), { recursive: true })
+    await writeFile(join(root, '.code-lite', 'mcp.json'), JSON.stringify({ version: 1, servers }))
+  }
+  const { code, output, requests } = await run(input, ...args)
+  assert.equal(code, 0, output)
+  assert.equal(requests.length, script.length, output)
+  assert.doesNotMatch(output, /private-mcp-value/)
+  assert.doesNotMatch(JSON.stringify(requests), /private-mcp-value|private-launch-arg/)
+  const trace = await readFile(join(run.cwd, 'trace'), 'utf8')
+  const events = trace.trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as unknown)
+  return { requests, events }
+}
+
+function mcpResult(request: RequestBody | undefined, id = toolId, error = false) {
+  const content = request?.messages.at(-1)?.content
+  assert.ok(Array.isArray(content))
+  const result = content.find(block => block.type === 'tool_result' && block.tool_use_id === id)
+  assert.ok(result)
+  if (error) assert.partialDeepStrictEqual(result, { is_error: true })
+  return JSON.stringify(result.content)
+}
+
+await test('ask 隔离启动失败的服务，保留项目工具定义、参数和两类结果', async t => {
+  const { requests, events } = await runMcp(t, [findDocs('笔记'), { text: '已查到' }],
+    'y\ny\ny\n', 'ask', '--mcp', 'broken', '--project-mcp', 'docs', '找笔记')
+  assert.deepEqual(events, ['broken', 'project', { name: 'find', arguments: { query: '笔记' } }, 'closed'])
+  const tools = requests[0]?.tools.filter(tool => tool.name.startsWith('mcp__'))
+  assert.deepEqual(tools?.map(tool => tool.name), [findName])
+  assert.deepEqual(tools?.[0]?.input_schema, findSchema)
+  assert.match(JSON.stringify(tools), /查询测试资料/)
+  const result = mcpResult(requests[1])
+  assert.match(result, /命中文本/)
+  assert.match(result, /结构化答案/)
+})
+
+await test('MCP 模型别名映射回含点的原工具名，额外参数校验失败不会消耗确认输入', async t => {
+  const { requests, events } = await runMcp(t, [
+    request => {
+      const name = request.tools.find(tool => tool.name.startsWith('mcp__dotted__'))?.name ?? 'missing'
+      return { text: '查资料', calls: [
+        { id: 'bad', name, input: { query: '甲', extra: 1 } },
+        { id: 'good', name, input: { query: '乙' } },
+      ] }
+    },
+    { text: '已查到' },
+  ], 'y\ny\n', 'ask', '--mcp', 'dotted', '查资料')
+  assert.deepEqual(events, ['dotted', { name: 'docs.find', arguments: { query: '乙' } }, 'closed'])
+  assert.ok(requests[0]?.tools.every(tool => /^[a-zA-Z0-9_-]{1,128}$/.test(tool.name)))
+  mcpResult(requests[1], 'bad', true)
+  assert.match(mcpResult(requests[1], 'good'), /命中文本/)
+})
+
+await test('MCP 大结果也经过现有预算预览，完整结果在退出时清理', async t => {
+  const { requests } = await runMcp(t, [findDocs('large'), { text: '已收到预览' }],
+    'y\ny\n', 'ask', '--mcp', 'docs', '查资料')
+  const preview = mcpResult(requests[1])
+  assert.match(preview, /长结果开头/)
+  assert.match(preview, /read_tool_result/)
+  assert.doesNotMatch(preview, /长结果末尾/)
+})
+
+await test('ask 等待审批时 MCP 服务断开，管道未关闭也会回传失败并完成对话', async t => {
+  const { requests, events } = await runMcp(t, [
+    { text: '准备调用', calls: [{ id: toolId, name: 'mcp__disconnect__find', input: { query: '资料' } }] },
+    { text: '服务已断开' },
+  ], { keepOpen: 'y\n' }, 'ask', '--mcp', 'disconnect', '查资料')
+  assert.deepEqual(events, ['disconnect'])
+  mcpResult(requests[1], toolId, true)
+})
+
+await test('ask 拒绝启动后继续对话，无服务进程也无 MCP 定义', async t => {
+  const { requests, events } = await runMcp(t, [{ text: '普通答复' }], 'n\n', 'ask', '--mcp', 'docs', '你好')
+  assert.deepEqual(events, [])
+  assert.equal(requests[0]?.tools.some(tool => tool.name.startsWith('mcp__')), false)
+})
+
+await test('chat 跨轮复用用户服务，第二次拒绝后不执行，退出时关闭', async t => {
+  const { requests, events } = await runMcp(t, [
+    findDocs('甲'), { text: '第一答' }, findDocs('乙', 'toolu_second'), { text: '第二答' },
+  ], 'y\n第一问\ny\n第二问\nn\n/exit\n', 'chat', '--mcp', 'docs')
+  assert.deepEqual(events, ['user', { name: 'find', arguments: { query: '甲' } }, 'closed'])
+  assert.match(mcpResult(requests[1]), /命中文本/)
+  mcpResult(requests[3], 'toolu_second', true)
+})
+
+for (const query of [42, 'rpc']) {
+  await test(`ask MCP ${query === 42 ? '非法参数不调用' : '调用失败不重试'}，向模型回传对应错误`, async t => {
+    const { requests, events } = await runMcp(t, [findDocs(query), { text: '结束' }],
+      'y\ny\n', 'ask', '--mcp', 'docs', '查找')
+    const calls = query === 42 ? [] : [{ name: 'find', arguments: { query } }]
+    assert.deepEqual(events, ['user', ...calls, 'closed'])
+    mcpResult(requests[1], toolId, true)
+  })
 }
 
 for (const approved of [true, false]) {
