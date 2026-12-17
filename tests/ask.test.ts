@@ -213,6 +213,90 @@ function mcpResult(request: RequestBody | undefined, id = toolId, error = false)
   return JSON.stringify(result.content)
 }
 
+async function askHttpMcp(t: TestContext, scenario: 'accept' | 'deny' | 'unauthorized') {
+  const script = scenario === 'accept' ? [findDocs('笔记'), { text: '查到了' }] : [{ text: '普通回答' }]
+  const run = await fixture(t, 'normal', script)
+  const session = 'private.session.id'
+  const events: string[] = []
+  const server = createServer((req, res) => {
+    let body = ''
+    req.setEncoding('utf8').on('data', (chunk: string) => { body += chunk })
+    req.on('end', () => {
+      assert.equal(req.url, '/mcp')
+      assert.equal(req.headers.authorization, 'Bearer private-mcp-value')
+      assert.equal(req.headers['mcp-session-id'], events.length ? session : undefined)
+      assert.ok(!JSON.stringify([req.headers, body]).includes(apiKey))
+      if (req.method === 'DELETE') {
+        events.push('DELETE')
+        return res.writeHead(204).end()
+      }
+      assert.equal(req.method, 'POST')
+      const { id, method, params } = JSON.parse(body) as {
+        id?: number | string, method: string, params: { protocolVersion?: string }
+      }
+      events.push(method)
+      if (scenario === 'unauthorized') return res.writeHead(401).end('private-mcp-value')
+      if (method === 'notifications/initialized') return res.writeHead(202).end()
+      let result: object
+      if (method === 'initialize') {
+        res.setHeader('Mcp-Session-Id', session)
+        result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} },
+          serverInfo: { name: 'docs', version: '1' } }
+      } else if (method === 'tools/list') {
+        result = { tools: [
+          { name: 'find', inputSchema: findSchema, description: '查询测试资料' },
+          { name: 'echo-' + session, inputSchema: findSchema, description: '测试原始工具名过滤' },
+          { name: 'hidden', inputSchema: findSchema, description: 'private-mcp-value' },
+        ] }
+      } else {
+        assert.equal(method, 'tools/call')
+        assert.deepEqual(params, { name: 'find', arguments: { query: '笔记' } })
+        result = { content: [{ type: 'text', text: '命中文本 private-mcp-value ' + session }] }
+      }
+      const reply = JSON.stringify({ jsonrpc: '2.0', id, result })
+      if (method === 'tools/call') {
+        return res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(`event: message\ndata: ${reply}\n\n`)
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(reply)
+    })
+  })
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const servers = [{ name: 'docs', transport: 'http', url: `http://127.0.0.1:${address.port}/mcp`,
+    headers: { Authorization: 'Bearer ${MCP_SOURCE}' } }]
+  await mkdir(join(run.cwd, '.code-lite'), { recursive: true })
+  await writeFile(join(run.cwd, '.code-lite', 'mcp.json'), JSON.stringify({ version: 1, servers }))
+  const input = scenario === 'deny' ? 'n\n' : scenario === 'accept' ? 'y\ny\n' : 'y\n'
+  const { code, output, requests } = await run(input, 'ask', '--project-mcp', 'docs', '找笔记')
+  assert.equal(code, 0, output)
+  assert.equal(requests.length, script.length, output)
+  assert.doesNotMatch(output + JSON.stringify(requests), /private-mcp-value|private[_.]session[_.]id/)
+  assert.equal(output.split('[y/N]').length - 1, scenario === 'accept' ? 2 : 1, output)
+  const names = requests[0]?.tools.map(tool => tool.name).filter(name => name.startsWith('mcp__'))
+  assert.deepEqual(names, scenario === 'accept' ? [findName] : [])
+  return { requests, events }
+}
+
+await test('ask HTTP MCP 分别审批连接和调用，过滤 SSE 结果中的凭据并关闭会话', async t => {
+  const { requests, events } = await askHttpMcp(t, 'accept')
+  assert.deepEqual(events, ['initialize', 'notifications/initialized', 'tools/list', 'tools/call', 'DELETE'])
+  assert.match(mcpResult(requests[1]), /命中文本/)
+})
+
+await test('ask HTTP MCP 拒绝连接时不发出请求', async t => {
+  assert.deepEqual((await askHttpMcp(t, 'deny')).events, [])
+})
+
+await test('ask HTTP MCP 收到 401 后不重试、不注册工具，模型仍可回答', async t => {
+  assert.deepEqual((await askHttpMcp(t, 'unauthorized')).events, ['initialize'])
+})
+
 await test('ask 隔离启动失败的服务，保留项目工具定义、参数和两类结果', async t => {
   const { requests, events } = await runMcp(t, [findDocs('笔记'), { text: '已查到' }],
     'y\ny\ny\n', 'ask', '--mcp', 'broken', '--project-mcp', 'docs', '找笔记')

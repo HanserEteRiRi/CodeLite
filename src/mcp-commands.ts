@@ -34,12 +34,8 @@ export async function runMcp(command: McpCommand) {
       return 1
     }
     if (command.action === 'tools' || command.action === 'call') {
-      if (target.transport !== 'stdio') {
-        console.error('当前仅支持本地 stdio 工具，未连接 HTTP 服务。')
-        return 1
-      }
-      const { runLocalMcp } = await import('./mcp-local.ts')
-      return await runLocalMcp(target, root, scope, command)
+      const { runMcpService } = await import('./mcp-connection.ts')
+      return await runMcpService(target, root, scope, command)
     }
     console.log(`${scope} MCP 配置  ·  ${describe(target)}`)
     if (!await confirmChange(adding ? '仅保存这项配置，不启动或连接服务。确认添加？' : '仅删除这项配置。确认删除？')) {

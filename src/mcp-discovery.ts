@@ -3,7 +3,7 @@ import { mcpToolName } from './mcp-config.ts'
 
 interface Rpc {
   request(method: string, params: Record<string, unknown>): Promise<unknown>
-  notify(method: string): void
+  notify(method: string): void | Promise<void>
 }
 
 export interface McpTool {
@@ -15,6 +15,10 @@ export interface McpTool {
 
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 export class DiscoveryError extends Error {}
+
+export function supportedProtocol(value: unknown): value is string {
+  return typeof value === 'string' && versions.includes(value)
+}
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -45,10 +49,10 @@ export async function discoverMcpTools(rpc: Rpc) {
     throw new DiscoveryError('MCP 初始化响应无效。')
   }
   const { protocolVersion, capabilities } = hello
-  if (typeof protocolVersion !== 'string' || !versions.includes(protocolVersion)) {
+  if (!supportedProtocol(protocolVersion)) {
     throw new DiscoveryError('MCP 服务返回了不支持的协议版本。')
   }
-  rpc.notify('notifications/initialized')
+  await rpc.notify('notifications/initialized')
   const tools: McpTool[] = []
   if (!capabilities.tools) return { protocolVersion, tools }
 

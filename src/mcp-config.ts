@@ -27,7 +27,7 @@ function safeText(value: unknown): value is string {
   return typeof value === 'string' && !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value)
 }
 
-function validURL(value: unknown) {
+export function validMcpUrl(value: unknown) {
   if (!safeText(value) || !/^https?:\/\/[^/?#@\\]+(?:\/[^?#\\]*)?$/i.test(value) || /\s/u.test(value)) return false
   const url = URL.parse(value)
   return !!url && (url.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
@@ -51,7 +51,7 @@ function validMapping(value: unknown, header: boolean) {
 function isServer(value: unknown): value is McpServer {
   if (!record(value) || typeof value.name !== 'string' || !serverNamePattern.test(value.name)) return false
   if (value.transport === 'http') {
-    return Object.keys(value).length === 4 && validURL(value.url) && validMapping(value.headers, true)
+    return Object.keys(value).length === 4 && validMcpUrl(value.url) && validMapping(value.headers, true)
   }
   return value.transport === 'stdio' && Object.keys(value).length === 5 &&
     safeText(value.command) && !!value.command.trim() && Array.isArray(value.args) &&

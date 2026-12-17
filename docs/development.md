@@ -354,3 +354,15 @@ MCP 允许 Agent 通过统一协议发现和使用外部服务提供的工具。
 5. 工具列表在会话内固定。发现限时 10 秒，空闲和等待确认不计时，每次执行单独限时 30 秒。跨轮复用连接，退出或发生异常时清理。恢复历史不恢复服务连接和审批。
 
 运行 `node --test tests/ask.test.ts tests/cli.test.ts tests/mcp*.test.ts` 检查作用域、协议、审批、调用配对、故障隔离和资源回收。
+
+## 第 32 步 · 用 Streamable HTTP 调用远程 MCP 工具
+
+Agent 只需要知道工具名称、说明和参数规则。传输层负责把同一条 JSON-RPC 请求送到本地进程或远程地址。这样，模型提出的调用仍然经过同一套参数校验和逐次审批。
+
+1. [连接管理](../src/mcp-connection.ts)按配置选择本地程序或 HTTP 端点。HTTP 预览显示规范化地址、请求头名称与变量引用。批准后重读配置，核对所选服务，再解析环境变量。只允许 HTTPS 或本机回环 HTTP，不跟随重定向。
+2. [HTTP 客户端](../src/mcp-http.ts)按 [MCP Streamable HTTP 规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)发送 POST。[工具发现](../src/mcp-discovery.ts)等待初始化通知得到 202 确认，再请求工具列表。后续请求携带协商的协议版本和服务分配的可选会话标识。
+3. 例如模型选择 `mcp__docs__find`。[适配器](../src/mcp-agent.ts)通过注册表找到 `docs` 连接。用户批准参数后，客户端向该地址发送 `tools/call`，参数为 `{"name":"find","arguments":{"query":"会话恢复"}}`。远端只收到这次调用所需的参数和协议数据，不会自动获得整段模型对话。
+4. [响应解析](../src/mcp-http-response.ts)根据内容类型解析 JSON 或逐行读取 SSE 事件。SSE 可以在连接仍然打开时交付结果。代码跳过注释和通知，要求响应 ID 匹配本次请求，取到结果后即取消读取。单次请求和响应各限 1 MiB。[结果处理](../src/mcp-call.ts)检查输出并隐藏原样回显的映射值和会话标识，再显示给用户或作为 `tool_result` 返回模型。
+5. 发现限时 10 秒，工具调用限时 30 秒，等待审批不计时。超时或会话失效后停止使用该连接，不自动重放。关闭时若有有效会话标识，向原地址发一次 DELETE，最多等待 2 秒。服务可返回 405 表示不允许主动关闭。
+
+运行 `node --test tests/mcp-http*.test.ts tests/mcp-tools.test.ts tests/ask.test.ts` 验证响应分块、认证、会话、命令行审批和模型回传。测试使用本机模拟服务和临时配置。

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -42,7 +43,7 @@ function setup(t: TestContext) {
   const trace = join(cwd, 'trace')
   writeFileSync(script, fixture)
   const local = { name: 'docs', transport: 'stdio', command: 'node', args: ['./server.cjs'], env: { KEY: '${SOURCE}' } }
-  const remote = { name: 'docs', transport: 'http', url: 'https://example.invalid/private', headers: {} }
+  const remote = { name: 'docs', transport: 'http', url: 'http://127.0.0.1:1/mcp', headers: {} }
   function save(server: object) {
     writeFileSync(config, JSON.stringify({ version: 1, servers: [server] }))
   }
@@ -73,7 +74,7 @@ await test('mcp tools 项目服务明确授权后才启动，分页列出名称�
     assert.match(output, /SOURCE/)
     assert.match(output, /已取消/)
   }
-  assert.match(run('y\n', 1, args.slice(0, -1)), /HTTP/)
+  assert.match(run('n\n', 0, args.slice(0, -1)), /用户 MCP 服务.*HTTP/)
   assert.equal(existsSync(trace), false)
   const output = run('yes\n', 0)
   assert.match(output, /3 个工具/)
@@ -114,4 +115,72 @@ await test('mcp tools 确认期间配置变化时不启动任何版本', { timeo
   assert.equal(code, 1, output)
   assert.match(output, /已变化/)
   assert.equal(existsSync(trace), false)
+})
+
+await test('HTTP 命令核对变量、列出工具，只有第二次确认才调用，结果隐藏认证信息', { timeout: 15000 }, async t => {
+  const { cwd, env, save } = setup(t)
+  const events: string[] = []
+  const server = createServer((request, response) => {
+    assert.equal(request.url, '/mcp')
+    assert.equal(request.headers['x-api-key'], env.SOURCE)
+    assert.equal(request.headers.authorization, undefined)
+    let body = ''
+    request.setEncoding('utf8').on('data', (chunk: string) => { body += chunk })
+    request.on('end', () => {
+      const { method, id, params } = JSON.parse(body) as { method: string, id?: number, params: unknown }
+      events.push(method)
+      if (method === 'notifications/initialized') return response.writeHead(202).end()
+      if (method === 'tools/call') assert.deepEqual(params, { name: 'find', arguments: { query: '笔记' } })
+      const result = method === 'initialize'
+        ? { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'docs', version: '1' } }
+        : method === 'tools/list'
+          ? { tools: [{ name: 'find', inputSchema: { type: 'object' } }] }
+          : { content: [{ type: 'text', text: '找到笔记 ' + env.SOURCE }] }
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })
+  })
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const url = `http://127.0.0.1:${address.port}/mcp`
+  const remote = { name: 'docs', transport: 'http', url, headers: { 'X-Api-Key': '${SOURCE}' } }
+
+  async function run(input: string, args: string[], expected = 0, change = false) {
+    const child = spawn(process.execPath, [entry, 'mcp', ...args, '--project'], { cwd, env, timeout: 5000, windowsHide: true })
+    let output = ''
+    child.stdout.setEncoding('utf8').on('data', (text: string) => {
+      output += text
+      if (!child.stdin.writableEnded && output.includes('[y/N]')) {
+        if (change) save({ ...remote, url: url + '/changed' })
+        child.stdin.end(input)
+      }
+    })
+    child.stderr.setEncoding('utf8').on('data', (text: string) => { output += text })
+    const [code] = await once(child, 'close') as [number | null, NodeJS.Signals | null]
+    assert.equal(code, expected, output)
+    assert.ok(output.includes(url))
+    assert.doesNotMatch(output, /fixture-only|model-test-only/)
+    return output
+  }
+  const tools = ['tools', 'docs']
+  const call = ['call', 'docs', 'find', '{"query":"笔记"}']
+  const discovery = ['initialize', 'notifications/initialized', 'tools/list']
+  save({ ...remote, headers: { 'X-Api-Key': '${MISSING}' } })
+  assert.match(await run('n\n', tools), /已取消/)
+  assert.match(await run('y\n', tools, 1), /环境变量/)
+  save(remote)
+  assert.match(await run('y\n', tools, 1, true), /已变化/)
+  assert.deepEqual(events, [])
+  save(remote)
+  assert.match(await run('y\n', tools), /1 个工具\s+find/)
+  assert.deepEqual(events.splice(0), discovery)
+  assert.match(await run('y\nn\n', call), /未调用工具/)
+  assert.deepEqual(events.splice(0), discovery)
+  assert.match(await run('y\ny\n', call), /找到笔记 …/)
+  assert.deepEqual(events, [...discovery, 'tools/call'])
 })

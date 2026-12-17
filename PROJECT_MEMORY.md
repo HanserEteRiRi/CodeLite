@@ -181,3 +181,9 @@ Node.js 26.15.0 下 npm run check 通过，236 项中 235 项通过，1 项因 W
 ask 和 chat 用 --mcp 名称 或 --project-mcp 名称 显式选择本地服务，可组合不同名服务。src/mcp-agent.ts 将批准后的工具定义和执行函数接入 src/ask.ts 的注册表，原工具名和连接保留在本地。src/terminal.ts 负责启动及逐次调用审批、断开和退出处理，src/mcp-local.ts 复用命令行连接逻辑。跨轮复用，恢复时重新选择。仅支持本地 stdio，不自动重连。
 
 Node.js 26.15.0 下 npm run check 通过，245 项中 244 项通过，1 项因 Windows 文件符号链接权限跳过。
+
+## 2026-12-17 · 第 32 步
+
+mcp tools、mcp call 和 ask / chat 共用 src/mcp-connection.ts。src/mcp-local.ts 负责本地程序，src/mcp-http.ts 与 src/mcp-http-response.ts 负责 Streamable HTTP 请求、会话和 JSON / SSE 响应。批准后复核地址和请求头配置、读取引用变量，调用逐次确认。发现 10 秒，调用 30 秒，按需 DELETE 清理 2 秒。仅 HTTPS 或回环 HTTP，不跟随重定向，不自动重试，不支持 OAuth 登录和旧版独立 SSE。
+
+Node.js 26.15.0 下 npm run check 通过，260 项中 259 项通过，1 项因 Windows 文件符号链接权限跳过。

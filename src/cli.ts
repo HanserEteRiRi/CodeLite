@@ -55,7 +55,7 @@ export const commands = {
   },
   mcp: {
     aliases: ['mcp'],
-    description: '管理 MCP 配置，查看或调用本地服务工具',
+    description: '管理 MCP 配置，查看或调用本地和远程工具',
     async run(args: string[]) {
       const { runMcp } = await import('./mcp-commands.ts')
       const command = parseMcpCommand(args)
@@ -195,8 +195,8 @@ export function formatHelp(): string {
   node src/main.ts mcp add <名称> [--project] [--env '键=\${VAR}'] -- <程序> [参数...]
   node src/main.ts mcp add <名称> [--project] [--header '键=\${VAR}'] --url <地址>
   node src/main.ts mcp remove <名称> [--project]
-  node src/main.ts mcp tools <名称> [--project]     确认后启动一个本地服务并列出工具
-  node src/main.ts mcp call <名称> <工具> [JSON对象] [--project]   启动和调用分别确认
+  node src/main.ts mcp tools <名称> [--project]     确认后连接服务并列出工具
+  node src/main.ts mcp call <名称> <工具> [JSON对象] [--project]   连接和调用分别确认
   可用 --protocol stdio 或 --protocol http 显式指定传输。变量只保存引用。
 
 项目指令
@@ -204,7 +204,7 @@ export function formatHelp(): string {
   在 ask 或 chat 后紧跟 --instructions 表示同意本次发送，如 chat --instructions --save。
   加 --skills 允许发送技能名称和简介。模型请求加载正文时需单独批准。
   ask 和 chat 均可用 --mcp 名称 选择用户服务，--project-mcp 名称 选择项目服务。
-  可重复选择不同名的本地服务。启动和每次调用分别确认。
+  可重复选择不同名的 stdio 或 HTTP 服务。连接和每次调用分别确认。
 
 选项
 ${options.join('\n')}`
