@@ -6,6 +6,16 @@ import { parseMcpCommand, parseMcpConfig } from '../src/mcp-config.ts'
 const token = '${DOCS_TOKEN}'
 const remote = { name: 'docs', transport: 'http', url: 'https://example.com/mcp', headers: {} }
 
+await test('MCP 目录和读取命令保留资源 URI，只允许一个服务和末尾的作用域选项', () => {
+  const uri = 'docs://guide/start#section'
+  assert.deepEqual(parseMcpCommand(['resources', 'docs']), { action: 'resources', name: 'docs', project: false })
+  assert.deepEqual(parseMcpCommand(['read', 'docs', uri, '--project']), { action: 'read', name: 'docs', uri, project: true })
+  for (const args of [['resources'], ['resources', 'docs', uri], ['read', 'docs'], ['read', 'docs', '--project'],
+    ['read', 'docs', '../x'], ['read', 'docs', uri, uri], ['read', 'docs', 'https://user:pass@host/']]) {
+    assert.equal(parseArgs(['mcp', ...args]), 'invalid-mcp')
+  }
+})
+
 await test('mcp call 只接收单个 JSON 对象，无参数默认空对象', () => {
   const call = ['call', 'docs', 'docs.find']
   assert.deepEqual(parseMcpCommand(call), {

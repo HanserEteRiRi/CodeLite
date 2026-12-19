@@ -366,3 +366,15 @@ Agent 只需要知道工具名称、说明和参数规则。传输层负责把�
 5. 发现限时 10 秒，工具调用限时 30 秒，等待审批不计时。超时或会话失效后停止使用该连接，不自动重放。关闭时若有有效会话标识，向原地址发一次 DELETE，最多等待 2 秒。服务可返回 405 表示不允许主动关闭。
 
 运行 `node --test tests/mcp-http*.test.ts tests/mcp-tools.test.ts tests/ask.test.ts` 验证响应分块、认证、会话、命令行审批和模型回传。测试使用本机模拟服务和临时配置。
+
+## 第 33 步 · 按需读取 MCP 资源
+
+资源能为 Agent 提供外部上下文。CodeLite 将目录和正文分开加载。模型首次请求只带可用的工具定义，之后可按任务查询目录，再申请读取指定资料。
+
+1. [发现流程](../src/mcp-discovery.ts)在握手后检查服务声明的能力。手动命令只查所需目录。Agent 同时支持工具和资源，资源列表异常时，若连接仍可用就保留已发现的工具。
+2. [资源协议](../src/mcp-resources.ts)按 [MCP Resources 规范](https://modelcontextprotocol.io/specification/2025-11-25/server/resources)用 `resources/list` 分页，单服务最多 16 页、512 项。URI 只作标识，原样去重和匹配。[连接管理](../src/mcp-connection.ts)过滤元数据里原样出现的映射值和会话标识。
+3. [Agent 适配器](../src/mcp-agent.ts)在存在可用资源时注册两个本地工具。调用 `list_mcp_resources({})` 时，从内存按服务返回目录，无需再次请求服务。模型可用 `read_mcp_resource({"server":"docs","uri":"docs://guide/start"})` 提出读取申请。工具名称和参数结构由 CodeLite 定义。
+4. 同一 URI 可能出现在多个服务中。先按服务名找到批准过的连接，再精确核对目录中的 URI。终端展示来源、资源名和 URI，逐次确认后才发 `resources/read`，参数只有 `{"uri":"docs://guide/start"}`。读取限时 30 秒。响应任一内容块的 URI 不符即拒绝整个响应。
+5. [结果处理](../src/mcp-call.ts)隐藏已知敏感值，跳过二进制块。手动读取在本地显示，Agent 读取沿原调用 ID 返回 `tool_result`，长文本使用已有的结果预览和分页机制。目录与正文都作为外部资料，不能改变审批权限。
+
+运行 `node --test tests/mcp-resources*.test.ts tests/mcp-discovery.test.ts tests/mcp-config.test.ts tests/ask.test.ts` 验证协议解析、作用域、服务路由、审批和模型回传。

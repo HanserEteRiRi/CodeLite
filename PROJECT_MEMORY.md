@@ -187,3 +187,9 @@ Node.js 26.15.0 下 npm run check 通过，245 项中 244 项通过，1 项因 W
 mcp tools、mcp call 和 ask / chat 共用 src/mcp-connection.ts。src/mcp-local.ts 负责本地程序，src/mcp-http.ts 与 src/mcp-http-response.ts 负责 Streamable HTTP 请求、会话和 JSON / SSE 响应。批准后复核地址和请求头配置、读取引用变量，调用逐次确认。发现 10 秒，调用 30 秒，按需 DELETE 清理 2 秒。仅 HTTPS 或回环 HTTP，不跟随重定向，不自动重试，不支持 OAuth 登录和旧版独立 SSE。
 
 Node.js 26.15.0 下 npm run check 通过，260 项中 259 项通过，1 项因 Windows 文件符号链接权限跳过。
+
+## 2026-12-19 · 第 33 步
+
+mcp resources <服务> 和 mcp read <服务> <URI> 支持 --project，复用两种传输。src/mcp-discovery.ts 按场景查询能力，src/mcp-resources.ts 负责分页和内容校验。src/mcp-agent.ts 仅在有可用资源时提供 list_mcp_resources 和 read_mcp_resource。src/mcp-connection.ts 按服务与目录原始 URI 复核，读取逐次确认，正文脱敏后再输出。暂不支持资源模板、订阅或二进制正文。
+
+Node.js 26.15.0 下 npm run check 通过，277 项中 276 项通过、0 项失败，1 项因 Windows 文件符号链接权限跳过。

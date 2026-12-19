@@ -1,3 +1,5 @@
+import { validResourceUri } from './mcp-resources.ts'
+
 type Mapping = Record<string, string>
 export type McpServer =
   | { name: string, transport: 'stdio', command: string, args: string[], env: Mapping }
@@ -8,6 +10,8 @@ export type McpCommand =
   | { action: 'add', project: boolean, server: McpServer }
   | { action: 'remove', project: boolean, name: string }
   | { action: 'tools', project: boolean, name: string }
+  | { action: 'resources', project: boolean, name: string }
+  | { action: 'read', project: boolean, name: string, uri: string }
   | { action: 'call', project: boolean, name: string, tool: string, input: Record<string, unknown> }
 
 export const mcpToolName = /^[A-Za-z0-9_.-]{1,128}$/
@@ -92,7 +96,12 @@ export function parseMcpCommand([action = 'list', ...args]: string[]): McpComman
     }
     return
   }
-  if (action === 'remove' || action === 'tools') {
+  if (action === 'read') {
+    const [uri, flag] = args
+    if (!validResourceUri(uri) || args.length > 2 || (flag !== undefined && flag !== '--project')) return
+    return { action, name, uri, project: flag === '--project' }
+  }
+  if (action === 'remove' || action === 'tools' || action === 'resources') {
     if (!args.length || (args.length === 1 && args[0] === '--project')) {
       return { action, name, project: !!args.length }
     }

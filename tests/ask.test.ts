@@ -215,6 +215,14 @@ function mcpResult(request: RequestBody | undefined, id = toolId, error = false)
 
 async function askHttpMcp(t: TestContext, scenario: 'accept' | 'deny' | 'unauthorized') {
   const script = scenario === 'accept' ? [findDocs('笔记'), { text: '查到了' }] : [{ text: '普通回答' }]
+  const input = scenario === 'deny' ? 'n\n' : scenario === 'accept' ? 'y\ny\n' : 'y\n'
+  return runHttpMcp(t, script, input, scenario, scenario === 'accept' ? 2 : 1)
+}
+
+const guideUri = 'docs://guide/start'
+
+async function runHttpMcp(t: TestContext, script: Step[], input: string,
+  scenario: 'accept' | 'deny' | 'unauthorized' | 'resources', approvals: number) {
   const run = await fixture(t, 'normal', script)
   const session = 'private.session.id'
   const events: string[] = []
@@ -240,8 +248,16 @@ async function askHttpMcp(t: TestContext, scenario: 'accept' | 'deny' | 'unautho
       let result: object
       if (method === 'initialize') {
         res.setHeader('Mcp-Session-Id', session)
-        result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} },
+        result = { protocolVersion: params.protocolVersion, capabilities: scenario === 'resources' ? { resources: {} } : { tools: {} },
           serverInfo: { name: 'docs', version: '1' } }
+      } else if (method === 'resources/list') {
+        result = { resources: [
+          { uri: guideUri, name: '入门手册', mimeType: 'text/plain' },
+          { uri: 'docs://guide/hidden', name: 'private-mcp-value' },
+        ] }
+      } else if (method === 'resources/read') {
+        assert.deepEqual(params, { uri: guideUri })
+        result = { contents: [{ uri: guideUri, mimeType: 'text/plain', text: '手册正文 private-mcp-value ' + session }] }
       } else if (method === 'tools/list') {
         result = { tools: [
           { name: 'find', inputSchema: findSchema, description: '查询测试资料' },
@@ -272,15 +288,46 @@ async function askHttpMcp(t: TestContext, scenario: 'accept' | 'deny' | 'unautho
     headers: { Authorization: 'Bearer ${MCP_SOURCE}' } }]
   await mkdir(join(run.cwd, '.code-lite'), { recursive: true })
   await writeFile(join(run.cwd, '.code-lite', 'mcp.json'), JSON.stringify({ version: 1, servers }))
-  const input = scenario === 'deny' ? 'n\n' : scenario === 'accept' ? 'y\ny\n' : 'y\n'
   const { code, output, requests } = await run(input, 'ask', '--project-mcp', 'docs', '找笔记')
   assert.equal(code, 0, output)
   assert.equal(requests.length, script.length, output)
   assert.doesNotMatch(output + JSON.stringify(requests), /private-mcp-value|private[_.]session[_.]id/)
-  assert.equal(output.split('[y/N]').length - 1, scenario === 'accept' ? 2 : 1, output)
+  assert.equal(output.split('[y/N]').length - 1, approvals, output)
   const names = requests[0]?.tools.map(tool => tool.name).filter(name => name.startsWith('mcp__'))
   assert.deepEqual(names, scenario === 'accept' ? [findName] : [])
+  if (scenario !== 'resources') {
+    assert.ok(!requests[0]?.tools.some(tool => ['list_mcp_resources', 'read_mcp_resource'].includes(tool.name)))
+  }
   return { requests, events }
+}
+
+for (const decision of ['允许', '拒绝', '未列出', '其他服务']) {
+  await test(`ask HTTP MCP 仅资源服务复用目录并按 URI 审批读取（${decision}）`, async t => {
+    const uri = decision === '未列出' ? 'docs://guide/other' : guideUri
+    const server = decision === '其他服务' ? 'other' : 'docs'
+    const script: Step[] = [
+      { text: '查目录', calls: [{ id: 'catalog', name: 'list_mcp_resources', input: {} }] },
+      { text: '读手册', calls: [{ id: 'guide', name: 'read_mcp_resource', input: { server, uri } }] },
+      { text: '查询结束' },
+    ]
+    const input = decision === '拒绝' ? 'y\nn\n' : 'y\ny\n'
+    const approvals = decision === '允许' || decision === '拒绝' ? 2 : 1
+    const { requests, events } = await runHttpMcp(t, script, input, 'resources', approvals)
+    assert.deepEqual(events, ['initialize', 'notifications/initialized', 'resources/list',
+      ...(decision === '允许' ? ['resources/read'] : []), 'DELETE'])
+    const names = requests[0]?.tools.map(tool => tool.name)
+    assert.ok(names?.includes('list_mcp_resources'))
+    assert.ok(names?.includes('read_mcp_resource'))
+    assert.ok(!JSON.stringify(requests[0]).includes(guideUri))
+    assert.doesNotMatch(JSON.stringify(requests.slice(0, 2)), /手册正文/)
+    const catalog = mcpResult(requests[1], 'catalog')
+    assert.ok(catalog.includes(guideUri))
+    assert.match(catalog, /入门手册/)
+    assert.doesNotMatch(JSON.stringify(requests), /docs:\/\/guide\/hidden/)
+    const content = mcpResult(requests[2], 'guide', decision !== '允许')
+    if (decision === '允许') assert.match(content, /手册正文/)
+    else assert.doesNotMatch(content, /手册正文/)
+  })
 }
 
 await test('ask HTTP MCP 分别审批连接和调用，过滤 SSE 结果中的凭据并关闭会话', async t => {

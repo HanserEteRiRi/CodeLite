@@ -33,7 +33,7 @@ export async function runMcp(command: McpCommand) {
       console.error(`${scope}范围未找到该 MCP 服务，请核对名称和 --project 选项。`)
       return 1
     }
-    if (command.action === 'tools' || command.action === 'call') {
+    if (command.action === 'tools' || command.action === 'call' || command.action === 'resources' || command.action === 'read') {
       const { runMcpService } = await import('./mcp-connection.ts')
       return await runMcpService(target, root, scope, command)
     }

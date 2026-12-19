@@ -1,5 +1,8 @@
 import pkg from '../package.json' with { type: 'json' }
 import { mcpToolName } from './mcp-config.ts'
+import { listMcpResources, type McpResource, McpResourceError } from './mcp-resources.ts'
+
+export type DiscoveryMode = 'tools' | 'resources' | 'agent'
 
 interface Rpc {
   request(method: string, params: Record<string, unknown>): Promise<unknown>
@@ -39,7 +42,7 @@ function parseTool(value: unknown): McpTool {
   return tool
 }
 
-export async function discoverMcpTools(rpc: Rpc) {
+export async function discoverMcp(rpc: Rpc, mode: DiscoveryMode = 'tools') {
   const hello = await rpc.request('initialize', {
     protocolVersion: versions[0], capabilities: {}, clientInfo: { name: pkg.name, version: pkg.version },
   })
@@ -53,9 +56,24 @@ export async function discoverMcpTools(rpc: Rpc) {
     throw new DiscoveryError('MCP 服务返回了不支持的协议版本。')
   }
   await rpc.notify('notifications/initialized')
-  const tools: McpTool[] = []
-  if (!capabilities.tools) return { protocolVersion, tools }
+  const tools = mode !== 'resources' && capabilities.tools ? await listTools(rpc) : []
+  let resources: McpResource[] = []
+  let resourcesFailed = false
+  if (mode !== 'tools' && capabilities.resources !== undefined) {
+    try {
+      if (!record(capabilities.resources)) throw new McpResourceError('MCP 资源能力声明无效。')
+      resources = await listMcpResources(rpc)
+    } catch (error) {
+      // 目录属于可选能力。对话中保留同一连接上已发现的工具。
+      if (mode !== 'agent') throw error
+      resourcesFailed = true
+    }
+  }
+  return { protocolVersion, tools, resources, resourcesFailed }
+}
 
+async function listTools(rpc: Rpc) {
+  const tools: McpTool[] = []
   const names = new Set<string>()
   const cursors = new Set<string>()
   let cursor: string | undefined
@@ -70,7 +88,7 @@ export async function discoverMcpTools(rpc: Rpc) {
       names.add(tool.name)
     }
     const next = response.nextCursor
-    if (next === undefined) return { protocolVersion, tools }
+    if (next === undefined) return tools
     if (typeof next !== 'string' || cursors.has(next)) throw new DiscoveryError('MCP 分页游标无效或重复。')
     cursor = next
     cursors.add(cursor)

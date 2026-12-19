@@ -2,15 +2,16 @@ import { isDeepStrictEqual } from 'node:util'
 import { openConfirmations } from './confirm.ts'
 import { callMcpTool, displayJson, formatMcpResult, McpCallError } from './mcp-call.ts'
 import type { McpCommand, McpServer } from './mcp-config.ts'
-import { DiscoveryError, discoverMcpTools } from './mcp-discovery.ts'
+import { DiscoveryError, discoverMcp, type DiscoveryMode } from './mcp-discovery.ts'
 import { openHttp } from './mcp-http.ts'
 import { McpHttpError } from './mcp-http-response.ts'
 import { startLocal } from './mcp-local.ts'
+import { McpResourceError, readMcpResource } from './mcp-resources.ts'
 import { type openStdio, StdioError } from './mcp-stdio.ts'
 import { readMcpConfig } from './mcp-store.ts'
 
 export function isMcpError(error: unknown): error is Error {
-  return error instanceof McpCallError || error instanceof McpHttpError ||
+  return error instanceof McpResourceError || error instanceof McpCallError || error instanceof McpHttpError ||
     error instanceof StdioError || error instanceof DiscoveryError
 }
 
@@ -19,7 +20,7 @@ function fail(message: string) {
   return 1
 }
 
-type ServiceCommand = Extract<McpCommand, { action: 'tools' | 'call' }>
+type ServiceCommand = Extract<McpCommand, { action: 'tools' | 'call' | 'resources' | 'read' }>
 
 const unavailable = '无法连接或检查 MCP 服务，请核对配置和访问权限。'
 
@@ -56,7 +57,7 @@ async function startHttp(
 
 /** 发现完成后暂停计时，调用方负责在 finally 中关闭连接。 */
 export async function connectMcp(
-  server: McpServer, root: string, scope: string, signal: AbortSignal, approve: Approve,
+  server: McpServer, root: string, scope: string, signal: AbortSignal, mode: DiscoveryMode, approve: Approve,
 ) {
   try {
     const opened = server.transport === 'stdio'
@@ -65,10 +66,15 @@ export async function connectMcp(
     if (!opened) return
     const { connection, privateValues } = opened
     try {
-      const { protocolVersion, tools } = await discoverMcpTools(connection)
+      const catalog = await discoverMcp(connection, mode)
+      connection.signal.throwIfAborted()
       connection.setDeadline()
       if ('sessionId' in connection && typeof connection.sessionId === 'string') privateValues.push(connection.sessionId)
-      return { connection, tools, protocolVersion, privateValues }
+      const resources = catalog.resources.filter(resource => {
+        const metadata = displayJson(resource)
+        return !privateValues.some(value => metadata.includes(displayJson(value).slice(1, -1)))
+      })
+      return { ...catalog, connection, resources, privateValues }
     } catch (error) {
       await connection.close()
       throw error
@@ -79,7 +85,7 @@ export async function connectMcp(
   }
 }
 
-export async function requestMcpTool(
+export async function requestMcp(
   connection: ReturnType<typeof openStdio | typeof openHttp>, method: string, params: Record<string, unknown>,
 ): Promise<unknown> {
   connection.setDeadline(30_000)
@@ -90,6 +96,25 @@ export async function requestMcpTool(
   }
 }
 
+export type McpSession = NonNullable<Awaited<ReturnType<typeof connectMcp>>>
+
+export async function readApprovedResource(session: McpSession, uri: string, approve: Approve) {
+  const { connection, resources, privateValues } = session
+  const resource = resources.find(item => item.uri === uri)
+  if (!resource) throw new McpResourceError('该 URI 不在本次服务的可用资源目录中。')
+  connection.signal.throwIfAborted()
+  if (!await approve(`资源  ${displayJson(resource.name)}\nURI  ${displayJson(uri)}`)) return
+  connection.signal.throwIfAborted()
+  const result = await readMcpResource({
+    request: (method, params) => requestMcp(connection, method, params),
+  }, uri)
+  return formatMcpResult(result, privateValues)
+}
+
+function printResult(output: string) {
+  console.log(output.length > 32768 ? output.slice(0, 32768).toWellFormed() + '\n[结果过长，已截断]' : output)
+}
+
 export async function runMcpService(server: McpServer, root: string, scope: string, command: ServiceCommand) {
   const controller = new AbortController()
   const cancel = () => controller.abort()
@@ -98,11 +123,13 @@ export async function runMcpService(server: McpServer, root: string, scope: stri
   process.on('SIGINT', cancel)
   process.on('SIGTERM', cancel)
   try {
-    const session = await connectMcp(server, root, scope, controller.signal, preview => {
+    const mode = command.action === 'resources' || command.action === 'read' ? 'resources' : 'tools'
+    const list = mode === 'resources' ? '资源目录' : '工具列表'
+    const session = await connectMcp(server, root, scope, controller.signal, mode, preview => {
       console.log(preview)
       const question = server.transport === 'http'
-        ? '允许连接此地址并发送所列请求头以获取工具列表吗？'
-        : '服务将以当前用户权限运行。允许启动一次并获取工具列表吗？'
+        ? `允许连接此地址并发送所列请求头以获取${list}吗？`
+        : `服务将以当前用户权限运行。允许启动一次并获取${list}吗？`
       return prompts.ask(question, controller.signal)
     })
     if (!session) {
@@ -111,7 +138,17 @@ export async function runMcpService(server: McpServer, root: string, scope: stri
     }
     const { connection, tools, protocolVersion, privateValues } = session
     try {
-      if (command.action === 'tools') {
+      if (command.action === 'resources') {
+        console.log(`MCP 协议 ${protocolVersion}  ·  ${session.resources.length} 个资源`)
+        for (const { name, uri } of session.resources) console.log('  ' + displayJson(name) + '  ' + displayJson(uri))
+      } else if (command.action === 'read') {
+        const output = await readApprovedResource(session, command.uri, preview => {
+          console.log(`${scope} MCP 服务  ${server.name}\n${preview}`)
+          return prompts.ask('允许读取这份资源并在终端显示吗？', connection.signal)
+        })
+        if (output === undefined) console.log('已取消，未读取资源。')
+        else printResult(output)
+      } else if (command.action === 'tools') {
         console.log(`MCP 协议 ${protocolVersion}  ·  ${tools.length} 个工具`)
         for (const tool of tools) {
           const hide = privateValues.some(value => tool.name.includes(value))
@@ -132,13 +169,11 @@ export async function runMcpService(server: McpServer, root: string, scope: stri
           request(method, params) {
             connection.signal.throwIfAborted()
             sent = true
-            return requestMcpTool(connection, method, params)
+            return requestMcp(connection, method, params)
           },
         })
-        if (result) {
-          const output = formatMcpResult(result, privateValues)
-          console.log(output.length > 32768 ? output.slice(0, 32768).toWellFormed() + '\n[结果过长，已截断]' : output)
-        } else console.log('已取消，未调用工具。')
+        if (result) printResult(formatMcpResult(result, privateValues))
+        else console.log('已取消，未调用工具。')
       }
     } finally {
       await connection.close()

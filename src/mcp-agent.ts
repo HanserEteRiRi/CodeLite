@@ -4,11 +4,10 @@ import type { OnlineFlags } from './cli.ts'
 import { defineTool, type Tool } from './core/tools.ts'
 import { callMcpTool, displayJson, formatMcpResult, McpCallError } from './mcp-call.ts'
 import type { McpTool } from './mcp-discovery.ts'
-import { connectMcp, isMcpError, requestMcpTool } from './mcp-connection.ts'
+import { connectMcp, isMcpError, type McpSession, readApprovedResource, requestMcp } from './mcp-connection.ts'
 import { compileMcpSchema } from './mcp-schema.ts'
 import { readMcpConfig } from './mcp-store.ts'
 
-type Session = NonNullable<Awaited<ReturnType<typeof connectMcp>>>
 type Selection = NonNullable<OnlineFlags['mcp']>[number]
 
 export interface AgentMcpTool extends Tool {
@@ -30,7 +29,7 @@ export function modelToolName(server: string, tool: string) {
 }
 
 function bindTool(
-  session: Session, tool: McpTool, name: string, label: string, options: Options,
+  session: McpSession, tool: McpTool, name: string, label: string, options: Options,
 ): AgentMcpTool {
   const { connection, privateValues } = session
   const handler = defineTool({
@@ -56,7 +55,7 @@ function bindTool(
             signal?.throwIfAborted()
             connection.signal.throwIfAborted()
             sent = true
-            return requestMcpTool(connection, method, params)
+            return requestMcp(connection, method, params)
           },
         })
         if (!result) return { status: 'denied', output: '用户拒绝调用 MCP 工具' }
@@ -71,10 +70,61 @@ function bindTool(
   return { ...handler, inputSchema: { ...tool.inputSchema, type: 'object' } }
 }
 
+type ResourceSource = { session: McpSession, label: string }
+
+function resourceTools(sources: Map<string, ResourceSource>, options: Options): AgentMcpTool[] {
+  const list = defineTool({
+    name: 'list_mcp_resources',
+    description: '列出已连接服务的资源目录，返回服务名、资源 URI 和可用说明，不读取正文。',
+    compactable: true,
+    parse: input => Object.keys(input).length === 0 ? {} : undefined,
+    run() {
+      const entries = Array.from(sources, ([server, { session }]) =>
+        session.resources.map(resource => ({ server, ...resource }))).flat()
+      return { status: 'success', output: displayJson(entries) }
+    },
+  })
+  const read = defineTool({
+    name: 'read_mcp_resource',
+    description: '按目录中原样的 server 和 uri 申请读取一份 MCP 资源，返回文本。',
+    compactable: true,
+    parse(input) {
+      const { server, uri } = input
+      if (Object.keys(input).length === 2 && typeof server === 'string' && typeof uri === 'string') return { server, uri }
+    },
+    async run({ server, uri }, signal) {
+      const source = sources.get(server)
+      if (!source) return { status: 'error', output: '该服务没有可用的资源目录。' }
+      const { session, label } = source
+      try {
+        const output = await readApprovedResource(session, uri, async preview => {
+          options.display(label + '\n' + preview)
+          const approved = await options.confirm('允许读取这份资源并将文本发送给模型吗？', session.connection.signal)
+          signal?.throwIfAborted()
+          return approved
+        })
+        if (output === undefined) return { status: 'denied', output: '用户拒绝读取 MCP 资源。' }
+        return { status: 'success', output }
+      } catch (error) {
+        signal?.throwIfAborted()
+        return { status: 'error', output: isMcpError(error) ? error.message : 'MCP 资源不可用。' }
+      }
+    },
+  })
+  return [
+    { ...list, inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+    { ...read, inputSchema: {
+      type: 'object', properties: { server: { type: 'string' }, uri: { type: 'string' } },
+      required: ['server', 'uri'], additionalProperties: false,
+    } },
+  ]
+}
+
 export async function openAgentMcp(selections: Selection[], options: Options) {
   const tools: AgentMcpTool[] = []
   const names = new Set<string>()
-  const sessions: Session[] = []
+  const sessions: McpSession[] = []
+  const sources = new Map<string, ResourceSource>()
   let remaining = 128 * 1024
 
   async function close() {
@@ -92,11 +142,11 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
       options.display(`${label} 未找到，已跳过。`)
       return
     }
-    const session = await connectMcp(server, root, scope, options.signal, preview => {
+    const session = await connectMcp(server, root, scope, options.signal, 'agent', preview => {
       options.display(preview)
       return options.confirm(server.transport === 'http'
-        ? '允许连接此地址、发送所列请求头，并将工具名称、描述和参数定义发送给模型吗？'
-        : '服务将以当前用户权限运行。允许启动并将工具名称、描述和参数定义发送给模型吗？')
+        ? '允许连接此地址、发送所列请求头，并将工具定义和资源目录提供给模型吗？正文另行确认。'
+        : '服务将以当前用户权限运行。允许启动并将工具定义和资源目录提供给模型吗？正文另行确认。')
     })
     if (!session) {
       options.display(`已跳过 ${label}。`)
@@ -124,9 +174,12 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
         names.add(alias)
       }
     } finally {
-      if (tools.length === start) await session.connection.close()
+      if (session.resources.length) sources.set(name, { session, label })
+      if (tools.length === start && !session.resources.length) await session.connection.close()
       else sessions.push(session)
     }
+    if (session.resourcesFailed) options.display(`${label} 资源目录获取失败，已跳过资源。`)
+    if (session.resources.length) options.display(`${label} 有 ${session.resources.length} 个可用资源。`)
     const count = tools.length - start
     options.display(`${label} 已注册 ${count} 个工具，跳过 ${session.tools.length - count} 个。`)
   }
@@ -142,6 +195,7 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
         options.display(`跳过 MCP 服务 ${selection.name}。${reason}`)
       }
     }
+    if (sources.size) tools.push(...resourceTools(sources, options))
     return { tools, close }
   } catch (error) {
     await close()

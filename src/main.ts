@@ -3,7 +3,7 @@ import { commands, parseInvocation } from './cli.ts'
 const { command: result, args, ...flags } = parseInvocation(process.argv.slice(2))
 
 if (result === 'invalid-mcp') {
-  console.error('MCP 参数无效，请核对名称、JSON 对象、传输方式和变量引用。运行 node src/main.ts --help 查看示例。')
+  console.error('MCP 参数无效，请核对名称、资源 URI、JSON 对象、传输方式和变量引用。运行 node src/main.ts --help 查看示例。')
   process.exitCode = 1
 } else if (result === 'invalid-skills') {
   console.error('请使用 skills list、show、add 或 remove。运行 node src/main.ts --help 查看参数。')

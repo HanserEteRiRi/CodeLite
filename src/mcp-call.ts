@@ -60,12 +60,18 @@ export function displayJson(value: unknown): string {
     char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'))
 }
 
-export function formatMcpResult(result: NonNullable<Awaited<ReturnType<typeof callMcpTool>>>, privateValues: string[]): string {
+interface McpContent {
+  text: string[]
+  structured?: Record<string, unknown> | undefined
+  omitted: number
+}
+
+export function formatMcpResult(result: McpContent, privateValues: string[]): string {
   const lines = result.text.map(text => '文本  ' + displayJson(text))
   if (result.structured) lines.push('结构化结果  ' + displayJson(result.structured))
   if (result.omitted) lines.push(`已省略 ${result.omitted} 个非文本内容块。`)
   let output = lines.join('\n')
   // 先隐藏映射值，再截断，避免在预览边界暴露一部分内容。
   for (const value of privateValues) output = output.replaceAll(displayJson(value).slice(1, -1), '…')
-  return output || '工具执行成功，无返回内容。'
+  return output || '操作成功，无返回内容。'
 }

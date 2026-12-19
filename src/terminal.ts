@@ -51,6 +51,8 @@ function createRenderer() {
       case 'tool.requested':
         tools.set(event.call.id, event.call.name)
         if (event.call.name.startsWith('mcp__')) return display('  请求外部工具  ' + event.call.name)
+        if (event.call.name === 'list_mcp_resources') return display('  查询 MCP 资源目录')
+        if (event.call.name === 'read_mcp_resource') return display('  申请读取 MCP 资源')
         return display(`  调用  ${event.call.name} ${JSON.stringify(event.call.input)}`)
       case 'tool.result': {
         const status = { success: '成功', denied: '拒绝', cancelled: '取消', error: '失败' }
