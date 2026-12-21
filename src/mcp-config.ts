@@ -1,3 +1,4 @@
+import { validPromptName } from './mcp-prompts.ts'
 import { validResourceUri } from './mcp-resources.ts'
 
 type Mapping = Record<string, string>
@@ -10,6 +11,8 @@ export type McpCommand =
   | { action: 'add', project: boolean, server: McpServer }
   | { action: 'remove', project: boolean, name: string }
   | { action: 'tools', project: boolean, name: string }
+  | { action: 'prompts', project: boolean, name: string }
+  | { action: 'get', project: boolean, name: string, prompt: string, input: Record<string, unknown> }
   | { action: 'resources', project: boolean, name: string }
   | { action: 'read', project: boolean, name: string, uri: string }
   | { action: 'call', project: boolean, name: string, tool: string, input: Record<string, unknown> }
@@ -78,11 +81,12 @@ export function parseMcpCommand([action = 'list', ...args]: string[]): McpComman
   }
   const name = args.shift()
   if (!name || !serverNamePattern.test(name)) return
-  if (action === 'call') {
+  if (action === 'call' || action === 'get') {
     const project = args.at(-1) === '--project'
     if (project) args.pop()
-    const [tool, json = '{}'] = args
-    if (!tool || !mcpToolName.test(tool) || tool === '--project' || args.length > 2 || Buffer.byteLength(json) > 32768) return
+    const [target, json = '{}'] = args
+    if (!target || target === '--project' || args.length > 2 || Buffer.byteLength(json) > 32768) return
+    if (action === 'call' ? !mcpToolName.test(target) : !validPromptName(target)) return
     try {
       const input: unknown = JSON.parse(json, (_key, value: unknown) => {
         if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) {
@@ -90,7 +94,11 @@ export function parseMcpCommand([action = 'list', ...args]: string[]): McpComman
         }
         return value
       })
-      if (record(input)) return { action, project, name, tool, input }
+      if (!record(input)) return
+      if (action === 'call') return { action, project, name, tool: target, input }
+      if (Object.values(input).every(value => typeof value === 'string')) {
+        return { action, project, name, prompt: target, input }
+      }
     } catch {
       return
     }
@@ -101,7 +109,7 @@ export function parseMcpCommand([action = 'list', ...args]: string[]): McpComman
     if (!validResourceUri(uri) || args.length > 2 || (flag !== undefined && flag !== '--project')) return
     return { action, name, uri, project: flag === '--project' }
   }
-  if (action === 'remove' || action === 'tools' || action === 'resources') {
+  if (action === 'remove' || action === 'tools' || action === 'resources' || action === 'prompts') {
     if (!args.length || (args.length === 1 && args[0] === '--project')) {
       return { action, name, project: !!args.length }
     }

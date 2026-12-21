@@ -19,7 +19,7 @@ interface Reply {
   text: string
   usage?: { input_tokens: number, cache_read_input_tokens: number, cache_creation_input_tokens: number }
   citation?: object
-  calls?: { id: string, name: string, input: Record<string, string | number> }[]
+  calls?: { id: string, name: string, input: Record<string, string | number | Record<string, string>> }[]
   truncated?: boolean
 }
 
@@ -222,7 +222,7 @@ async function askHttpMcp(t: TestContext, scenario: 'accept' | 'deny' | 'unautho
 const guideUri = 'docs://guide/start'
 
 async function runHttpMcp(t: TestContext, script: Step[], input: string,
-  scenario: 'accept' | 'deny' | 'unauthorized' | 'resources', approvals: number) {
+  scenario: 'accept' | 'deny' | 'unauthorized' | 'resources' | 'prompts', approvals: number) {
   const run = await fixture(t, 'normal', script)
   const session = 'private.session.id'
   const events: string[] = []
@@ -248,8 +248,21 @@ async function runHttpMcp(t: TestContext, script: Step[], input: string,
       let result: object
       if (method === 'initialize') {
         res.setHeader('Mcp-Session-Id', session)
-        result = { protocolVersion: params.protocolVersion, capabilities: scenario === 'resources' ? { resources: {} } : { tools: {} },
+        const capability = scenario === 'resources' || scenario === 'prompts' ? scenario : 'tools'
+        result = { protocolVersion: params.protocolVersion, capabilities: { [capability]: {} },
           serverInfo: { name: 'docs', version: '1' } }
+      } else if (method === 'prompts/list') {
+        result = { prompts: [
+          { name: 'review', description: '审查文件', arguments: [{ name: 'file', required: true }] },
+          { name: 'hidden-token', description: 'private-mcp-value' },
+          { name: 'hidden-session', arguments: [{ name: 'file', description: session }] },
+        ] }
+      } else if (method === 'prompts/get') {
+        assert.deepEqual(params, { name: 'review', arguments: { file: 'a.ts' } })
+        result = { messages: [
+          { role: 'user', content: { type: 'text', text: '审查请求 private-mcp-value' } },
+          { role: 'assistant', content: { type: 'text', text: '审查回复 ' + session } },
+        ] }
       } else if (method === 'resources/list') {
         result = { resources: [
           { uri: guideUri, name: '入门手册', mimeType: 'text/plain' },
@@ -298,7 +311,45 @@ async function runHttpMcp(t: TestContext, script: Step[], input: string,
   if (scenario !== 'resources') {
     assert.ok(!requests[0]?.tools.some(tool => ['list_mcp_resources', 'read_mcp_resource'].includes(tool.name)))
   }
+  if (scenario !== 'prompts') {
+    assert.ok(!requests[0]?.tools.some(tool => ['list_mcp_prompts', 'get_mcp_prompt'].includes(tool.name)))
+  }
   return { requests, events }
+}
+
+for (const decision of ['允许', '拒绝', '缺少必填参数', '其他服务']) {
+  await test(`ask HTTP MCP 仅提示词服务复用目录并单独审批获取（${decision}）`, async t => {
+    const server = decision === '其他服务' ? 'other' : 'docs'
+    const args: Record<string, string> = decision === '缺少必填参数' ? {} : { file: 'a.ts' }
+    const script: Step[] = [
+      { text: '查目录', calls: [{ id: 'catalog', name: 'list_mcp_prompts', input: {} }] },
+      { text: '取提示词', calls: [{ id: 'prompt', name: 'get_mcp_prompt',
+        input: { server, name: 'review', arguments: args } }] },
+      { text: '查询结束' },
+    ]
+    const input = decision === '拒绝' ? 'y\nn\n' : 'y\ny\n'
+    const approvals = decision === '允许' || decision === '拒绝' ? 2 : 1
+    const { requests, events } = await runHttpMcp(t, script, input, 'prompts', approvals)
+    assert.deepEqual(events, ['initialize', 'notifications/initialized', 'prompts/list',
+      ...(decision === '允许' ? ['prompts/get'] : []), 'DELETE'])
+    const names = requests[0]?.tools.map(tool => tool.name)
+    assert.ok(names?.includes('list_mcp_prompts'))
+    assert.ok(names?.includes('get_mcp_prompt'))
+    const catalog = mcpResult(requests[1], 'catalog')
+    assert.match(catalog, /review/)
+    assert.match(catalog, /file/)
+    assert.doesNotMatch(JSON.stringify(requests), /hidden-token|hidden-session/)
+    assert.doesNotMatch(JSON.stringify(requests.slice(0, 2)), /审查请求|审查回复/)
+    const content = mcpResult(requests[2], 'prompt', decision !== '允许')
+    if (decision === '允许') {
+      assert.match(content, /user.*审查请求.*assistant.*审查回复/)
+      assert.deepEqual(requests[2]?.messages.map(message => message.role),
+        ['user', 'assistant', 'user', 'assistant', 'user'])
+      const last = requests[2]?.messages.at(-1)?.content
+      assert.ok(Array.isArray(last) && last.length === 1)
+      assert.doesNotMatch(JSON.stringify(requests[2]?.messages.slice(0, -1)), /审查请求|审查回复/)
+    } else assert.doesNotMatch(content, /审查请求|审查回复/)
+  })
 }
 
 for (const decision of ['允许', '拒绝', '未列出', '其他服务']) {

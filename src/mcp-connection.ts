@@ -1,18 +1,19 @@
 import { isDeepStrictEqual } from 'node:util'
 import { openConfirmations } from './confirm.ts'
-import { callMcpTool, displayJson, formatMcpResult, McpCallError } from './mcp-call.ts'
+import { callMcpTool, displayJson, formatMcpResult, McpCallError, redactMcpOutput } from './mcp-call.ts'
 import type { McpCommand, McpServer } from './mcp-config.ts'
 import { DiscoveryError, discoverMcp, type DiscoveryMode } from './mcp-discovery.ts'
 import { openHttp } from './mcp-http.ts'
 import { McpHttpError } from './mcp-http-response.ts'
 import { startLocal } from './mcp-local.ts'
+import { getMcpPrompt, McpPromptError, validatePromptArguments } from './mcp-prompts.ts'
 import { McpResourceError, readMcpResource } from './mcp-resources.ts'
 import { type openStdio, StdioError } from './mcp-stdio.ts'
 import { readMcpConfig } from './mcp-store.ts'
 
 export function isMcpError(error: unknown): error is Error {
-  return error instanceof McpResourceError || error instanceof McpCallError || error instanceof McpHttpError ||
-    error instanceof StdioError || error instanceof DiscoveryError
+  return error instanceof McpPromptError || error instanceof McpResourceError || error instanceof McpCallError ||
+    error instanceof McpHttpError || error instanceof StdioError || error instanceof DiscoveryError
 }
 
 function fail(message: string) {
@@ -20,7 +21,12 @@ function fail(message: string) {
   return 1
 }
 
-type ServiceCommand = Extract<McpCommand, { action: 'tools' | 'call' | 'resources' | 'read' }>
+type ServiceCommand = Exclude<McpCommand, { action: 'list' | 'add' | 'remove' }>
+
+const catalogs = {
+  tools: 'tools', call: 'tools', resources: 'resources', read: 'resources', prompts: 'prompts', get: 'prompts',
+} as const
+const catalogLabels = { tools: '工具列表', resources: '资源目录', prompts: '提示词模板目录' }
 
 const unavailable = '无法连接或检查 MCP 服务，请核对配置和访问权限。'
 
@@ -70,11 +76,14 @@ export async function connectMcp(
       connection.signal.throwIfAborted()
       connection.setDeadline()
       if ('sessionId' in connection && typeof connection.sessionId === 'string') privateValues.push(connection.sessionId)
-      const resources = catalog.resources.filter(resource => {
-        const metadata = displayJson(resource)
+      function visible(item: unknown) {
+        const metadata = displayJson(item)
         return !privateValues.some(value => metadata.includes(displayJson(value).slice(1, -1)))
-      })
-      return { ...catalog, connection, resources, privateValues }
+      }
+      return {
+        ...catalog, connection, privateValues,
+        resources: catalog.resources.filter(visible), prompts: catalog.prompts.filter(visible),
+      }
     } catch (error) {
       await connection.close()
       throw error
@@ -111,6 +120,27 @@ export async function readApprovedResource(session: McpSession, uri: string, app
   return formatMcpResult(result, privateValues)
 }
 
+export async function getApprovedPrompt(session: McpSession, name: string, input: unknown, approve: Approve) {
+  const { connection, prompts, privateValues } = session
+  const prompt = prompts.find(item => item.name === name)
+  if (!prompt) throw new McpPromptError('该模板不在本次服务的可用目录中。')
+  const args = validatePromptArguments(prompt, input)
+  const preview = displayJson(args)
+  if (privateValues.some(value => preview.includes(displayJson(value).slice(1, -1)))) {
+    throw new McpPromptError('模板参数包含敏感值，未展示或发送。')
+  }
+  connection.signal.throwIfAborted()
+  if (!await approve(`提示词模板  ${displayJson(name)}\n发送参数  ${preview}`)) return
+  connection.signal.throwIfAborted()
+  const result = await getMcpPrompt({
+    request: (method, params) => requestMcp(connection, method, params),
+  }, prompt, args)
+  // 保留模板的角色顺序，所有内容仍属于同一条工具结果。
+  const lines = result.messages.map(({ role, text }) => role + '  ' + displayJson(text))
+  if (result.omitted) lines.push(`已省略 ${result.omitted} 个非文本内容块。`)
+  return redactMcpOutput(lines.join('\n'), privateValues) || '模板没有返回文本。'
+}
+
 function printResult(output: string) {
   console.log(output.length > 32768 ? output.slice(0, 32768).toWellFormed() + '\n[结果过长，已截断]' : output)
 }
@@ -123,8 +153,8 @@ export async function runMcpService(server: McpServer, root: string, scope: stri
   process.on('SIGINT', cancel)
   process.on('SIGTERM', cancel)
   try {
-    const mode = command.action === 'resources' || command.action === 'read' ? 'resources' : 'tools'
-    const list = mode === 'resources' ? '资源目录' : '工具列表'
+    const mode = catalogs[command.action]
+    const list = catalogLabels[mode]
     const session = await connectMcp(server, root, scope, controller.signal, mode, preview => {
       console.log(preview)
       const question = server.transport === 'http'
@@ -138,7 +168,24 @@ export async function runMcpService(server: McpServer, root: string, scope: stri
     }
     const { connection, tools, protocolVersion, privateValues } = session
     try {
-      if (command.action === 'resources') {
+      if (command.action === 'prompts') {
+        console.log(`MCP 协议 ${protocolVersion}  ·  ${session.prompts.length} 个提示词模板`)
+        for (const prompt of session.prompts) {
+          const summary = [prompt.name, prompt.title, prompt.description].filter(Boolean).map(displayJson)
+          console.log('  ' + summary.join('  '))
+          for (const arg of prompt.arguments) {
+            console.log('    ' + (arg.required ? '必填' : '可选') + '  ' + displayJson(arg.name) +
+              (arg.description ? '  ' + displayJson(arg.description) : ''))
+          }
+        }
+      } else if (command.action === 'get') {
+        const output = await getApprovedPrompt(session, command.prompt, command.input, preview => {
+          console.log(`${scope} MCP 服务  ${server.name}\n${preview}`)
+          return prompts.ask('允许发送以上参数并在终端显示模板内容吗？', connection.signal)
+        })
+        if (output === undefined) console.log('已取消，未获取模板。')
+        else printResult(output)
+      } else if (command.action === 'resources') {
         console.log(`MCP 协议 ${protocolVersion}  ·  ${session.resources.length} 个资源`)
         for (const { name, uri } of session.resources) console.log('  ' + displayJson(name) + '  ' + displayJson(uri))
       } else if (command.action === 'read') {

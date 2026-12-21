@@ -6,6 +6,20 @@ import { parseMcpCommand, parseMcpConfig } from '../src/mcp-config.ts'
 const token = '${DOCS_TOKEN}'
 const remote = { name: 'docs', transport: 'http', url: 'https://example.com/mcp', headers: {} }
 
+await test('mcp prompts 和 get 限定服务范围，模板参数只接受一个字符串映射', () => {
+  assert.deepEqual(parseMcpCommand(['prompts', 'docs', '--project']), { action: 'prompts', name: 'docs', project: true })
+  const get = ['get', 'docs', 'review']
+  assert.deepEqual(parseMcpCommand(get), { action: 'get', name: 'docs', prompt: 'review', input: {}, project: false })
+  assert.deepEqual(parseMcpCommand([...get, '{"file":"a.ts"}', '--project']), {
+    action: 'get', name: 'docs', prompt: 'review', input: { file: 'a.ts' }, project: true,
+  })
+  for (const args of [['prompts'], ['prompts', 'docs', 'extra'], ['get', 'docs'], ['get', 'docs', '--project'],
+    [...get, '[]'], [...get, '{"file":1}'], [...get, '{}', '{}'], [...get, '--project', '{}'],
+    [...get, JSON.stringify({ text: '中'.repeat(12000) })]]) {
+    assert.equal(parseArgs(['mcp', ...args]), 'invalid-mcp')
+  }
+})
+
 await test('MCP 目录和读取命令保留资源 URI，只允许一个服务和末尾的作用域选项', () => {
   const uri = 'docs://guide/start#section'
   assert.deepEqual(parseMcpCommand(['resources', 'docs']), { action: 'resources', name: 'docs', project: false })

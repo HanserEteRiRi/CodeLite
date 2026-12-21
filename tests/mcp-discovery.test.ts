@@ -37,6 +37,24 @@ await test('MCP 目录命令只查询所选能力，资源列表失败时保留 
   await assert.rejects(discoverMcp(fake(both, { resources: null }).rpc, 'resources'))
 })
 
+await test('模板按能力单独发现，Agent 中资源与模板的目录错误互不影响', async () => {
+  const all = { ...hello, capabilities: { tools: {}, resources: {}, prompts: {} } }
+  const prompt = { name: 'review', arguments: [] }
+  const resource = { name: 'Guide', uri: 'docs:guide' }
+  const only = fake(all, { prompts: [prompt] })
+  assert.deepEqual((await discoverMcp(only.rpc, 'prompts')).prompts, [prompt])
+  assert.deepEqual(only.calls.map(c => c.method), ['initialize', 'notifications/initialized', 'prompts/list'])
+  const broken = await discoverMcp(fake(all, { tools: [find] }, { resources: [resource] }, null).rpc, 'agent')
+  assert.deepEqual(broken.tools, [find])
+  assert.deepEqual(broken.resources, [resource])
+  assert.ok(broken.promptsFailed)
+  assert.deepEqual(broken.prompts, [])
+  const agent = await discoverMcp(fake(all, { tools: [] }, null, { prompts: [prompt] }).rpc, 'agent')
+  assert.ok(agent.resourcesFailed)
+  assert.deepEqual(agent.prompts, [prompt])
+  await assert.rejects(discoverMcp(fake(all, null).rpc, 'prompts'))
+})
+
 await test('MCP 握手后才分页获取工具，保留输入定义，不发起工具调用', async () => {
   const second = { ...find, name: 'list' }
   const { rpc, calls } = fake(hello, { tools: [find], nextCursor: 'opaque' }, { tools: [second] })

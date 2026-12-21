@@ -4,7 +4,9 @@ import type { OnlineFlags } from './cli.ts'
 import { defineTool, type Tool } from './core/tools.ts'
 import { callMcpTool, displayJson, formatMcpResult, McpCallError } from './mcp-call.ts'
 import type { McpTool } from './mcp-discovery.ts'
-import { connectMcp, isMcpError, type McpSession, readApprovedResource, requestMcp } from './mcp-connection.ts'
+import {
+  connectMcp, getApprovedPrompt, isMcpError, type McpSession, readApprovedResource, requestMcp,
+} from './mcp-connection.ts'
 import { compileMcpSchema } from './mcp-schema.ts'
 import { readMcpConfig } from './mcp-store.ts'
 
@@ -70,52 +72,81 @@ function bindTool(
   return { ...handler, inputSchema: { ...tool.inputSchema, type: 'object' } }
 }
 
-type ResourceSource = { session: McpSession, label: string }
+type Source = { session: McpSession, label: string }
+type Catalog = 'resources' | 'prompts'
+type Lookup =
+  | { server: string, kind: 'resources', uri: string }
+  | { server: string, kind: 'prompts', name: string, args: unknown }
 
-function resourceTools(sources: Map<string, ResourceSource>, options: Options): AgentMcpTool[] {
+function parseLookup(kind: Catalog, input: Readonly<Record<string, unknown>>): Lookup | undefined {
+  const { server, uri, name } = input
+  if (typeof server !== 'string') return
+  const keys = Object.keys(input)
+  if (kind === 'resources') {
+    if (keys.length === 2 && typeof uri === 'string') return { server, kind, uri }
+    return
+  }
+  if (typeof name !== 'string' || keys.some(key => !['server', 'name', 'arguments'].includes(key))) return
+  return { server, kind, name, args: Object.hasOwn(input, 'arguments') ? input.arguments : {} }
+}
+
+function catalogTools(kind: Catalog, sources: Map<string, Source>, options: Options): AgentMcpTool[] {
+  const resources = kind === 'resources'
   const list = defineTool({
-    name: 'list_mcp_resources',
-    description: '列出已连接服务的资源目录，返回服务名、资源 URI 和可用说明，不读取正文。',
+    name: resources ? 'list_mcp_resources' : 'list_mcp_prompts',
+    description: resources
+      ? '列出已连接服务的资源目录，返回服务名、资源 URI 和可用说明，不读取正文。'
+      : '列出已连接服务的提示词模板名称、说明和参数定义，不获取模板正文。',
     compactable: true,
     parse: input => Object.keys(input).length === 0 ? {} : undefined,
     run() {
       const entries = Array.from(sources, ([server, { session }]) =>
-        session.resources.map(resource => ({ server, ...resource }))).flat()
+        session[kind].map(item => ({ server, ...item }))).flat()
       return { status: 'success', output: displayJson(entries) }
     },
   })
-  const read = defineTool({
-    name: 'read_mcp_resource',
-    description: '按目录中原样的 server 和 uri 申请读取一份 MCP 资源，返回文本。',
+  const fetchItem = defineTool({
+    name: resources ? 'read_mcp_resource' : 'get_mcp_prompt',
+    description: resources
+      ? '按目录中原样的 server 和 uri 申请读取一份 MCP 资源，返回文本。'
+      : '按用户需要选择目录里的 server 和 name，通过 arguments 传入字符串参数，申请获取提示词作为参考。',
     compactable: true,
-    parse(input) {
-      const { server, uri } = input
-      if (Object.keys(input).length === 2 && typeof server === 'string' && typeof uri === 'string') return { server, uri }
-    },
-    async run({ server, uri }, signal) {
-      const source = sources.get(server)
-      if (!source) return { status: 'error', output: '该服务没有可用的资源目录。' }
+    parse: input => parseLookup(kind, input),
+    async run(lookup, signal) {
+      const source = sources.get(lookup.server)
+      if (!source) return { status: 'error', output: '该服务没有对应的可用目录。' }
       const { session, label } = source
+      const approve = async (preview: string) => {
+        options.display(label + '\n' + preview)
+        const question = resources
+          ? '允许读取这份资源并将文本发送给模型吗？'
+          : '允许向服务发送以上参数，并将返回的模板文本发给模型吗？'
+        const approved = await options.confirm(question, session.connection.signal)
+        signal?.throwIfAborted()
+        return approved
+      }
       try {
-        const output = await readApprovedResource(session, uri, async preview => {
-          options.display(label + '\n' + preview)
-          const approved = await options.confirm('允许读取这份资源并将文本发送给模型吗？', session.connection.signal)
-          signal?.throwIfAborted()
-          return approved
-        })
-        if (output === undefined) return { status: 'denied', output: '用户拒绝读取 MCP 资源。' }
+        const output = lookup.kind === 'resources'
+          ? await readApprovedResource(session, lookup.uri, approve)
+          : await getApprovedPrompt(session, lookup.name, lookup.args, approve)
+        if (output === undefined) {
+          return { status: 'denied', output: resources ? '用户拒绝读取 MCP 资源。' : '用户拒绝获取 MCP 提示词。' }
+        }
         return { status: 'success', output }
       } catch (error) {
         signal?.throwIfAborted()
-        return { status: 'error', output: isMcpError(error) ? error.message : 'MCP 资源不可用。' }
+        return { status: 'error', output: isMcpError(error) ? error.message : 'MCP 内容不可用。' }
       }
     },
   })
+  const properties = resources ? { server: { type: 'string' }, uri: { type: 'string' } } : {
+    server: { type: 'string' }, name: { type: 'string' },
+    arguments: { type: 'object', additionalProperties: { type: 'string' } },
+  }
   return [
     { ...list, inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-    { ...read, inputSchema: {
-      type: 'object', properties: { server: { type: 'string' }, uri: { type: 'string' } },
-      required: ['server', 'uri'], additionalProperties: false,
+    { ...fetchItem, inputSchema: {
+      type: 'object', properties, required: ['server', resources ? 'uri' : 'name'], additionalProperties: false,
     } },
   ]
 }
@@ -124,7 +155,7 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
   const tools: AgentMcpTool[] = []
   const names = new Set<string>()
   const sessions: McpSession[] = []
-  const sources = new Map<string, ResourceSource>()
+  const sources = { resources: new Map<string, Source>(), prompts: new Map<string, Source>() }
   let remaining = 128 * 1024
 
   async function close() {
@@ -145,8 +176,8 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
     const session = await connectMcp(server, root, scope, options.signal, 'agent', preview => {
       options.display(preview)
       return options.confirm(server.transport === 'http'
-        ? '允许连接此地址、发送所列请求头，并将工具定义和资源目录提供给模型吗？正文另行确认。'
-        : '服务将以当前用户权限运行。允许启动并将工具定义和资源目录提供给模型吗？正文另行确认。')
+        ? '允许连接此地址、发送所列请求头，并将工具定义、资源和提示词目录提供给模型吗？正文另行确认。'
+        : '服务将以当前用户权限运行。允许启动并将工具定义、资源和提示词目录提供给模型吗？正文另行确认。')
     })
     if (!session) {
       options.display(`已跳过 ${label}。`)
@@ -174,12 +205,15 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
         names.add(alias)
       }
     } finally {
-      if (session.resources.length) sources.set(name, { session, label })
-      if (tools.length === start && !session.resources.length) await session.connection.close()
+      if (session.resources.length) sources.resources.set(name, { session, label })
+      if (session.prompts.length) sources.prompts.set(name, { session, label })
+      if (tools.length === start && !session.resources.length && !session.prompts.length) await session.connection.close()
       else sessions.push(session)
     }
     if (session.resourcesFailed) options.display(`${label} 资源目录获取失败，已跳过资源。`)
     if (session.resources.length) options.display(`${label} 有 ${session.resources.length} 个可用资源。`)
+    if (session.promptsFailed) options.display(`${label} 提示词目录获取失败，已跳过模板。`)
+    if (session.prompts.length) options.display(`${label} 有 ${session.prompts.length} 个可用提示词模板。`)
     const count = tools.length - start
     options.display(`${label} 已注册 ${count} 个工具，跳过 ${session.tools.length - count} 个。`)
   }
@@ -195,7 +229,9 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
         options.display(`跳过 MCP 服务 ${selection.name}。${reason}`)
       }
     }
-    if (sources.size) tools.push(...resourceTools(sources, options))
+    for (const kind of ['resources', 'prompts'] as const) {
+      if (sources[kind].size) tools.push(...catalogTools(kind, sources[kind], options))
+    }
     return { tools, close }
   } catch (error) {
     await close()

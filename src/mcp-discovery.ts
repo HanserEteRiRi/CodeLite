@@ -1,8 +1,9 @@
 import pkg from '../package.json' with { type: 'json' }
 import { mcpToolName } from './mcp-config.ts'
-import { listMcpResources, type McpResource, McpResourceError } from './mcp-resources.ts'
+import { listMcpPrompts } from './mcp-prompts.ts'
+import { listMcpResources } from './mcp-resources.ts'
 
-export type DiscoveryMode = 'tools' | 'resources' | 'agent'
+export type DiscoveryMode = 'tools' | 'resources' | 'prompts' | 'agent'
 
 interface Rpc {
   request(method: string, params: Record<string, unknown>): Promise<unknown>
@@ -56,20 +57,25 @@ export async function discoverMcp(rpc: Rpc, mode: DiscoveryMode = 'tools') {
     throw new DiscoveryError('MCP 服务返回了不支持的协议版本。')
   }
   await rpc.notify('notifications/initialized')
-  const tools = mode !== 'resources' && capabilities.tools ? await listTools(rpc) : []
-  let resources: McpResource[] = []
-  let resourcesFailed = false
-  if (mode !== 'tools' && capabilities.resources !== undefined) {
+  const tools = (mode === 'tools' || mode === 'agent') && capabilities.tools ? await listTools(rpc) : []
+
+  // 可选目录分别处理。对话中一个目录出错时，仍能使用连接上其他正常的能力。
+  async function optionalCatalog<T>(kind: 'resources' | 'prompts', list: (rpc: Rpc) => Promise<T[]>) {
+    if ((mode !== 'agent' && mode !== kind) || capabilities[kind] === undefined) return { items: [], failed: false }
     try {
-      if (!record(capabilities.resources)) throw new McpResourceError('MCP 资源能力声明无效。')
-      resources = await listMcpResources(rpc)
+      if (!record(capabilities[kind])) throw new DiscoveryError('MCP 目录能力声明无效。')
+      return { items: await list(rpc), failed: false }
     } catch (error) {
-      // 目录属于可选能力。对话中保留同一连接上已发现的工具。
       if (mode !== 'agent') throw error
-      resourcesFailed = true
+      return { items: [], failed: true }
     }
   }
-  return { protocolVersion, tools, resources, resourcesFailed }
+  const resources = await optionalCatalog('resources', listMcpResources)
+  const prompts = await optionalCatalog('prompts', listMcpPrompts)
+  return {
+    protocolVersion, tools, resources: resources.items, resourcesFailed: resources.failed,
+    prompts: prompts.items, promptsFailed: prompts.failed,
+  }
 }
 
 async function listTools(rpc: Rpc) {

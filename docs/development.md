@@ -378,3 +378,15 @@ Agent 只需要知道工具名称、说明和参数规则。传输层负责把�
 5. [结果处理](../src/mcp-call.ts)隐藏已知敏感值，跳过二进制块。手动读取在本地显示，Agent 读取沿原调用 ID 返回 `tool_result`，长文本使用已有的结果预览和分页机制。目录与正文都作为外部资料，不能改变审批权限。
 
 运行 `node --test tests/mcp-resources*.test.ts tests/mcp-discovery.test.ts tests/mcp-config.test.ts tests/ask.test.ts` 验证协议解析、作用域、服务路由、审批和模型回传。
+
+## 第 34 步 · 按参数获取 MCP 提示词模板
+
+模板把可复用的任务说明留在服务端。CodeLite 只在用户批准后发送参数，服务将它们填入模板，返回带角色的消息序列。目录和正文分开获取，沿用 [MCP Prompts 规范](https://modelcontextprotocol.io/specification/2025-11-25/server/prompts)的 `prompts/list` 和 `prompts/get`。
+
+1. [发现流程](../src/mcp-discovery.ts)检查服务声明的能力。手动查询模板时只请求模板目录。Agent 中资源和模板目录单独处理，某个目录格式错误时，只要连接仍可用，其他能力仍保留。
+2. [协议层](../src/mcp-prompts.ts)按游标分页，单服务最多 16 页、512 个模板。拒绝重复模板名、重复参数和循环游标。[连接管理](../src/mcp-connection.ts)过滤含已知敏感值的目录条目。模板名和参数名限 128 个 UTF-16 代码单元，不含空白或控制字符，每个模板最多 128 个参数。
+3. [Agent 适配器](../src/mcp-agent.ts)仅在有可用模板时注册 `list_mcp_prompts` 和 `get_mcp_prompt`。前者读取本次连接缓存的目录，后者按 `server` 路由到原连接，按 `name` 精确查找模板。检查 `arguments` 中的必填项、未知字段、字符串类型和 32 KiB 限制。确认界面展示即将发送的值，审批等待不占用 30 秒请求限时。
+4. 例如模型请求 `{"server":"docs","name":"review","arguments":{"file":"src/main.ts"}}`。批准后向 docs 发送 `prompts/get`，请求参数只包含 `name` 和 `arguments`。路径本身是普通字符串。CodeLite 不读取该文件，也不会自动跟随返回的资源链接。
+5. 返回内容中的 `user`、`assistant` 按顺序保留为文本标签。未知角色或无效消息会导致整次获取失败。脱敏后，手动命令在终端显示文本，对话中则按原调用 ID 回传单个 `tool_result`。[模型指令](../src/anthropic.ts)把模板限定为参考资料，工具权限继续由本机执行流程控制。
+
+运行 `node --test tests/mcp-prompts*.test.ts tests/mcp-discovery.test.ts tests/mcp-config.test.ts tests/ask.test.ts` 检查模板协议、参数校验、目录隔离、双重确认和消息角色。

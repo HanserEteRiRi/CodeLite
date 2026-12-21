@@ -53,6 +53,8 @@ function createRenderer() {
         if (event.call.name.startsWith('mcp__')) return display('  请求外部工具  ' + event.call.name)
         if (event.call.name === 'list_mcp_resources') return display('  查询 MCP 资源目录')
         if (event.call.name === 'read_mcp_resource') return display('  申请读取 MCP 资源')
+        if (event.call.name === 'list_mcp_prompts') return display('  查询 MCP 提示词目录')
+        if (event.call.name === 'get_mcp_prompt') return display('  申请获取 MCP 提示词模板')
         return display(`  调用  ${event.call.name} ${JSON.stringify(event.call.input)}`)
       case 'tool.result': {
         const status = { success: '成功', denied: '拒绝', cancelled: '取消', error: '失败' }
