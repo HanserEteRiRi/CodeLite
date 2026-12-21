@@ -8,7 +8,7 @@ import { McpHttpError } from './mcp-http-response.ts'
 import { startLocal } from './mcp-local.ts'
 import { getMcpPrompt, McpPromptError, validatePromptArguments } from './mcp-prompts.ts'
 import { McpResourceError, readMcpResource } from './mcp-resources.ts'
-import { type openStdio, StdioError } from './mcp-stdio.ts'
+import { StdioError } from './mcp-stdio.ts'
 import { readMcpConfig } from './mcp-store.ts'
 
 export function isMcpError(error: unknown): error is Error {
@@ -29,6 +29,11 @@ const catalogs = {
 const catalogLabels = { tools: '工具列表', resources: '资源目录', prompts: '提示词模板目录' }
 
 const unavailable = '无法连接或检查 MCP 服务，请核对配置和访问权限。'
+
+export interface McpActivity {
+  signal: AbortSignal
+  lastError?: string
+}
 
 type Approve = (preview: string) => Promise<boolean>
 
@@ -80,8 +85,22 @@ export async function connectMcp(
         const metadata = displayJson(item)
         return !privateValues.some(value => metadata.includes(displayJson(value).slice(1, -1)))
       }
+      const activity: McpActivity = { signal: connection.signal }
+      async function request(method: string, params: Record<string, unknown>): Promise<unknown> {
+        connection.setDeadline(30_000)
+        try {
+          const result = await connection.request(method, params)
+          delete activity.lastError
+          return result
+        } catch (error) {
+          activity.lastError = isMcpError(error) ? error.message : 'MCP 请求失败。'
+          throw error
+        } finally {
+          if (!connection.signal.aborted) connection.setDeadline()
+        }
+      }
       return {
-        ...catalog, connection, privateValues,
+        ...catalog, connection, privateValues, activity, request,
         resources: catalog.resources.filter(visible), prompts: catalog.prompts.filter(visible),
       }
     } catch (error) {
@@ -94,17 +113,6 @@ export async function connectMcp(
   }
 }
 
-export async function requestMcp(
-  connection: ReturnType<typeof openStdio | typeof openHttp>, method: string, params: Record<string, unknown>,
-): Promise<unknown> {
-  connection.setDeadline(30_000)
-  try {
-    return await connection.request(method, params)
-  } finally {
-    if (!connection.signal.aborted) connection.setDeadline()
-  }
-}
-
 export type McpSession = NonNullable<Awaited<ReturnType<typeof connectMcp>>>
 
 export async function readApprovedResource(session: McpSession, uri: string, approve: Approve) {
@@ -114,9 +122,7 @@ export async function readApprovedResource(session: McpSession, uri: string, app
   connection.signal.throwIfAborted()
   if (!await approve(`资源  ${displayJson(resource.name)}\nURI  ${displayJson(uri)}`)) return
   connection.signal.throwIfAborted()
-  const result = await readMcpResource({
-    request: (method, params) => requestMcp(connection, method, params),
-  }, uri)
+  const result = await readMcpResource(session, uri)
   return formatMcpResult(result, privateValues)
 }
 
@@ -132,9 +138,7 @@ export async function getApprovedPrompt(session: McpSession, name: string, input
   connection.signal.throwIfAborted()
   if (!await approve(`提示词模板  ${displayJson(name)}\n发送参数  ${preview}`)) return
   connection.signal.throwIfAborted()
-  const result = await getMcpPrompt({
-    request: (method, params) => requestMcp(connection, method, params),
-  }, prompt, args)
+  const result = await getMcpPrompt(session, prompt, args)
   // 保留模板的角色顺序，所有内容仍属于同一条工具结果。
   const lines = result.messages.map(({ role, text }) => role + '  ' + displayJson(text))
   if (result.omitted) lines.push(`已省略 ${result.omitted} 个非文本内容块。`)
@@ -216,7 +220,7 @@ export async function runMcpService(server: McpServer, root: string, scope: stri
           request(method, params) {
             connection.signal.throwIfAborted()
             sent = true
-            return requestMcp(connection, method, params)
+            return session.request(method, params)
           },
         })
         if (result) printResult(formatMcpResult(result, privateValues))

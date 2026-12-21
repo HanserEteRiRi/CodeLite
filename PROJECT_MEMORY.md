@@ -199,3 +199,9 @@ Node.js 26.15.0 下 npm run check 通过，277 项中 276 项通过、0 项失�
 mcp prompts <服务> 和 mcp get <服务> <模板名> [JSON对象] 均支持 --project。src/mcp-prompts.ts 校验分页、字符串参数和消息角色，src/mcp-discovery.ts 分别处理模板与资源目录错误。src/mcp-agent.ts 只在有可用模板时提供 list_mcp_prompts 和 get_mcp_prompt。src/mcp-connection.ts 复核目录、逐次审批并脱敏。返回的 user / assistant 仅作文本标签，保留在单个工具结果中。暂不支持非文本消息、目录变更通知或参数补全。
 
 Node.js 26.15.0 下 npm run check 通过，295 项中 294 项通过、0 项失败，1 项因 Windows 文件符号链接权限跳过。
+
+## 2026-12-21 · 第 35 步
+
+chat 的 /mcp 只显示本次选择的服务。src/mcp-agent.ts 记录审批、连接结果与实际注册数量，src/mcp-connection.ts 在通信时更新错误，src/mcp-status.ts 根据连接信号生成报告。src/terminal.ts 本地处理查询，不请求模型或探测服务，/clear 后保留，退出时释放。
+
+Node.js 26.15.0 下 npm run check 通过，300 项中 299 项通过、0 项失败，1 项因 Windows 文件符号链接权限跳过。

@@ -10,6 +10,7 @@ import { readProjectInstructions } from './project-instructions.ts'
 import { runSessions } from './session-commands.ts'
 import { localSkills, skillLabel } from './skill-commands.ts'
 import { openAgentMcp } from './mcp-agent.ts'
+import { formatMcpStatus } from './mcp-status.ts'
 
 function plainText(text: string) {
   const plain = stripVTControlCharacters(text).replaceAll('\r\n', '\n')
@@ -99,7 +100,7 @@ export async function reviewProjectInstructions(
   return /^(y|yes)$/i.test(answer?.trim() ?? '')
 }
 
-const chatHelp = '/help 查看帮助 · /context 查看预算 · /compact 请求模型摘要（可能计费） · /rename 标题 修改已保存的会话名 · /clear 清空对话 · /exit 退出'
+const chatHelp = '/help 查看帮助 · /context 查看预算 · /mcp 查看服务状态 · /compact 请求模型摘要（可能计费） · /rename 标题 修改已保存的会话名 · /clear 清空对话 · /exit 退出'
 
 function showContext({ input, limit, source }: ContextBudget) {
   const method = source === 'estimate' ? '本地估算' : '按服务用量校准'
@@ -111,6 +112,7 @@ async function chatLoop(
   chat: Awaited<ReturnType<typeof createChat>>,
   readLine: (prompt: string) => Promise<string | undefined>,
   signal: AbortSignal,
+  mcpStatus = () => formatMcpStatus([]),
 ) {
   display('输入预算达到 50% 时可能省略旧工具正文，达到 70% 时可能裁剪较早的完整回合。')
   display(chatHelp)
@@ -126,6 +128,10 @@ async function chatLoop(
       if (!chat.saved) display('未开启会话保存。请用 chat --save 开始可保存的对话。')
       else if (!title) display('请使用 /rename 新标题。')
       else await runSessions('rename', chat.saved.id, title)
+      continue
+    }
+    if (input === '/mcp') {
+      display(mcpStatus())
       continue
     }
     if (input === '/context') {
@@ -347,7 +353,7 @@ async function runTerminal(
             display(`会话 ID  ${chat.saved.id}`)
             display('对话和工具数据将以明文保存在 ~/.code-lite/sessions 下，/clear 不删除日志。')
           }
-          return await chatLoop(chat, readLine, signal)
+          return await chatLoop(chat, readLine, signal, mcp?.status)
         } finally {
           await chat.close()
         }

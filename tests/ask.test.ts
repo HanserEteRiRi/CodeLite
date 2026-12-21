@@ -158,11 +158,16 @@ async function runMcp(t: TestContext, script: Step[], input: string | { keepOpen
     lines.on('close', () => mark('closed'))
     lines.on('line', line => {
       const { id, method, params } = JSON.parse(line)
+      if (process.argv[2] === 'project') require('node:fs').appendFileSync('methods', method + '\n')
       if (method === 'notifications/initialized') return
       const reply = { jsonrpc: '2.0', id }
       if (method === 'initialize') {
-        reply.result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} },
+        const capabilities = process.argv[2] === 'empty' ? {} : process.argv[2] === 'partial'
+          ? { tools: {}, resources: {}, prompts: {} } : { tools: {} }
+        reply.result = { protocolVersion: params.protocolVersion, capabilities,
           serverInfo: { name: 'fixture', version: '1' } }
+      } else if (method === 'resources/list' || method === 'prompts/list') {
+        reply.error = { code: -32603, message: process.env.KEY }
       } else if (method === 'tools/list') {
         const inputSchema = ${JSON.stringify(findSchema)}
         const name = process.argv[2] === 'dotted' ? 'docs.find' : 'find'
@@ -187,7 +192,7 @@ async function runMcp(t: TestContext, script: Step[], input: string | { keepOpen
   await writeFile(join(run.cwd, 'trace'), '')
   for (const root of [run.temp, run.cwd]) {
     const scope = root === run.temp ? 'user' : 'project'
-    const servers = ['docs', 'broken', 'dotted', 'disconnect'].map(name => ({
+    const servers = ['docs', 'broken', 'dotted', 'disconnect', 'empty', 'partial'].map(name => ({
       name, command: 'node', transport: 'stdio', env: { KEY: '${MCP_SOURCE}' },
       args: [path, name === 'docs' ? scope : name, 'private-launch-arg'],
     }))
@@ -201,7 +206,7 @@ async function runMcp(t: TestContext, script: Step[], input: string | { keepOpen
   assert.doesNotMatch(JSON.stringify(requests), /private-mcp-value|private-launch-arg/)
   const trace = await readFile(join(run.cwd, 'trace'), 'utf8')
   const events = trace.trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as unknown)
-  return { requests, events }
+  return { requests, events, output, cwd: run.cwd }
 }
 
 function mcpResult(request: RequestBody | undefined, id = toolId, error = false) {
@@ -447,6 +452,42 @@ await test('ask 拒绝启动后继续对话，无服务进程也无 MCP 定义',
   const { requests, events } = await runMcp(t, [{ text: '普通答复' }], 'n\n', 'ask', '--mcp', 'docs', '你好')
   assert.deepEqual(events, [])
   assert.equal(requests[0]?.tools.some(tool => tool.name.startsWith('mcp__')), false)
+})
+
+await test('chat /mcp 未选择服务时不启动已配置服务', async t => {
+  const { output, events } = await runMcp(t, [], '/mcp\n/exit\n', 'chat')
+  assert.match(output, /本次对话未选择 MCP 服务/)
+  assert.deepEqual(events, [])
+})
+
+await test('chat 重复 /mcp 只显示已注册数量，不重新发现或写入模型历史', async t => {
+  const { output, requests, cwd, events } = await runMcp(t, [{ text: '答复' }],
+    'y\n/mcp\n/clear\n/mcp\n你好\n/exit\n', 'chat', '--project-mcp', 'docs')
+  const status = /项目\s*docs.*stdio.*已连接.*工具\s*1.*资源\s*0.*模板\s*0/g
+  assert.equal(output.match(status)?.length, 2, output)
+  assert.deepEqual(events, ['project', 'closed'])
+  assert.deepEqual((await readFile(join(cwd, 'methods'), 'utf8')).trim().split('\n'),
+    ['initialize', 'notifications/initialized', 'tools/list'])
+  assert.doesNotMatch(JSON.stringify(requests[0]?.messages), /\/mcp|已连接/)
+})
+
+await test('chat /mcp 分别显示拒绝和连接失败的服务', async t => {
+  const { output, events } = await runMcp(t, [], 'n\ny\n/mcp\n/exit\n',
+    'chat', '--mcp', 'docs', '--project-mcp', 'broken', '--mcp', 'missing')
+  assert.match(output, /已连接 0\/3/)
+  assert.match(output, /用户 missing.*未找到/)
+  assert.match(output, /用户\s*docs.*已拒绝/)
+  assert.match(output, /项目\s*broken.*连接失败/)
+  assert.deepEqual(events, ['broken'])
+})
+
+await test('chat /mcp 区分空目录主动关闭和部分目录失败，保留可用工具', async t => {
+  const { output } = await runMcp(t, [], 'y\ny\n/mcp\n/exit\n',
+    'chat', '--mcp', 'empty', '--project-mcp', 'partial')
+  assert.match(output, /已连接 1\/2/)
+  assert.match(output, /用户 empty.*已关闭.*工具 0.*资源 0.*模板 0/)
+  assert.match(output, /项目 partial.*已连接.*工具 1.*资源目录获取失败.*提示词目录获取失败/)
+  assert.doesNotMatch(output.slice(output.lastIndexOf('已连接 1/2')), /private-launch-arg|private-mcp-value/)
 })
 
 await test('chat 跨轮复用用户服务，第二次拒绝后不执行，退出时关闭', async t => {

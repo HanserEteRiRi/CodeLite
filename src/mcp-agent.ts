@@ -5,9 +5,10 @@ import { defineTool, type Tool } from './core/tools.ts'
 import { callMcpTool, displayJson, formatMcpResult, McpCallError } from './mcp-call.ts'
 import type { McpTool } from './mcp-discovery.ts'
 import {
-  connectMcp, getApprovedPrompt, isMcpError, type McpSession, readApprovedResource, requestMcp,
+  connectMcp, getApprovedPrompt, isMcpError, type McpSession, readApprovedResource,
 } from './mcp-connection.ts'
 import { compileMcpSchema } from './mcp-schema.ts'
+import { formatMcpStatus, type McpStatus } from './mcp-status.ts'
 import { readMcpConfig } from './mcp-store.ts'
 
 type Selection = NonNullable<OnlineFlags['mcp']>[number]
@@ -57,7 +58,7 @@ function bindTool(
             signal?.throwIfAborted()
             connection.signal.throwIfAborted()
             sent = true
-            return requestMcp(connection, method, params)
+            return session.request(method, params)
           },
         })
         if (!result) return { status: 'denied', output: '用户拒绝调用 MCP 工具' }
@@ -155,6 +156,7 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
   const tools: AgentMcpTool[] = []
   const names = new Set<string>()
   const sessions: McpSession[] = []
+  const services: McpStatus[] = []
   const sources = { resources: new Map<string, Source>(), prompts: new Map<string, Source>() }
   let remaining = 128 * 1024
 
@@ -163,16 +165,19 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
     if (results.some(result => result.status === 'rejected')) options.display('无法确认所有 MCP 连接已关闭，请检查服务状态。')
   }
 
-  async function attach({ name, project }: Selection) {
+  async function attach(service: McpStatus) {
+    const { name, project } = service
     const scope = project ? '项目' : '用户'
     const label = `${scope} MCP 服务 ${name}`
     const root = project ? process.cwd() : homedir()
     const { servers } = await readMcpConfig(root)
     const server = servers.find(item => item.name === name)
     if (!server) {
+      service.state = '未找到'
       options.display(`${label} 未找到，已跳过。`)
       return
     }
+    service.transport = server.transport
     const session = await connectMcp(server, root, scope, options.signal, 'agent', preview => {
       options.display(preview)
       return options.confirm(server.transport === 'http'
@@ -180,6 +185,7 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
         : '服务将以当前用户权限运行。允许启动并将工具定义、资源和提示词目录提供给模型吗？正文另行确认。')
     })
     if (!session) {
+      service.state = '已拒绝'
       options.display(`已跳过 ${label}。`)
       return
     }
@@ -207,32 +213,47 @@ export async function openAgentMcp(selections: Selection[], options: Options) {
     } finally {
       if (session.resources.length) sources.resources.set(name, { session, label })
       if (session.prompts.length) sources.prompts.set(name, { session, label })
-      if (tools.length === start && !session.resources.length && !session.prompts.length) await session.connection.close()
-      else sessions.push(session)
+      if (tools.length === start && !session.resources.length && !session.prompts.length) {
+        await session.connection.close()
+        service.state = '已关闭'
+        service.reason = '没有可用的工具、资源或模板'
+      } else {
+        sessions.push(session)
+        service.state = '已连接'
+        service.activity = session.activity
+      }
     }
     if (session.resourcesFailed) options.display(`${label} 资源目录获取失败，已跳过资源。`)
     if (session.resources.length) options.display(`${label} 有 ${session.resources.length} 个可用资源。`)
     if (session.promptsFailed) options.display(`${label} 提示词目录获取失败，已跳过模板。`)
     if (session.prompts.length) options.display(`${label} 有 ${session.prompts.length} 个可用提示词模板。`)
     const count = tools.length - start
+    service.counts = {
+      tools: count, skipped: session.tools.length - count,
+      resources: session.resources.length, prompts: session.prompts.length,
+      resourcesFailed: session.resourcesFailed, promptsFailed: session.promptsFailed,
+    }
     options.display(`${label} 已注册 ${count} 个工具，跳过 ${session.tools.length - count} 个。`)
   }
 
   try {
     for (const selection of selections) {
       options.signal.throwIfAborted()
+      const service: McpStatus = { ...selection, state: '连接失败' }
+      services.push(service)
       try {
-        await attach(selection)
+        await attach(service)
       } catch (error) {
         options.signal.throwIfAborted()
         const reason = isMcpError(error) ? error.message : '请检查服务配置。'
+        service.reason = reason
         options.display(`跳过 MCP 服务 ${selection.name}。${reason}`)
       }
     }
     for (const kind of ['resources', 'prompts'] as const) {
       if (sources[kind].size) tools.push(...catalogTools(kind, sources[kind], options))
     }
-    return { tools, close }
+    return { tools, close, status: () => formatMcpStatus(services) }
   } catch (error) {
     await close()
     throw error
