@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -1265,6 +1266,75 @@ async function installFixtureSkill(root: string, body: string, name = 'check-ent
 function loadSkill(name = 'check-entry'): Reply {
   return { text: '准备加载技能', calls: [{ id: 'skill1', name: 'load_skill', input: { name } }] }
 }
+
+await test('chat /skills 区分未启用和空目录，两者均不请求模型', async t => {
+  const run = await fixture(t, 'normal', [])
+  const plain = await run('/skills\n/exit\n', 'chat')
+  assert.equal(plain.code, 0, plain.output)
+  assert.match(plain.output, /本次对话未启用技能/)
+  assert.match(plain.output, /--skills/)
+  const empty = await run('/skills\n/exit\n', 'chat', '--skills')
+  assert.equal(empty.code, 0, empty.output)
+  assert.match(empty.output, /未发现可用技能，请检查项目或用户目录/)
+  assert.doesNotMatch(empty.output, /本次对话未启用技能/)
+  assert.equal(empty.requests.length, 0)
+})
+
+await test('chat /skills 不进入保存的会话，恢复时重新统计目录且不沿用加载状态', async t => {
+  const run = await fixture(t, 'normal', [loadSkill(), { text: '检查完成' }])
+  await installFixtureSkill(run.cwd, '已批准的检查步骤')
+  const first = await run('检查\ny\n/skills\n/exit\n', 'chat', '--skills', '--save')
+  assert.equal(first.code, 0, first.output)
+  assert.match(first.output, /最近一轮已加载 1 项/)
+  const id = sessionId(first.output)
+  const root = join(run.temp, '.code-lite', 'sessions')
+  const [folder] = await readdir(root)
+  assert.ok(folder)
+  const log = await readFile(join(root, folder, id + '.jsonl'), 'utf8')
+  assert.match(log, /已批准的检查步骤/)
+  assert.doesNotMatch(log, /\/skills|最近一轮已加载/)
+  await installFixtureSkill(run.temp, '新技能正文', 'extra')
+  const resumed = await run('/skills\n/exit\n', 'chat', '--skills', '--resume', id)
+  assert.equal(resumed.code, 0, resumed.output)
+  assert.match(resumed.output, /可用技能 2 项 · 最近一轮已加载 0 项/)
+  assert.match(resumed.output, /项目技能\s+check-entry · 未加载/)
+  assert.equal(resumed.requests.length, 2)
+})
+
+await test('chat /skills 按来源展示最近一轮的加载状态，新问题和 /clear 重置状态', async t => {
+  const run = await fixture(t, 'normal', [
+    loadSkill(), { text: '复核完毕' }, { text: '普通回答' }, loadSkill(), { text: '收到决定' },
+  ])
+  await installFixtureSkill(run.temp, '同名用户正文')
+  await installFixtureSkill(run.temp, '其他用户正文', 'other')
+  await installFixtureSkill(run.cwd, '项目私有正文')
+  const input = '/skills\n检查\ny\n/skills\n普通问题\n/skills\n再检查\nn\n/skills\n/clear\n/skills\n/exit\n'
+  const { code, output, requests } = await run(input, 'chat', '--skills')
+  assert.equal(code, 0, output)
+  const states = [...output.matchAll(/项目技能\s+check-entry\s*·\s*(\S+)/g)]
+  assert.deepEqual(states.map(match => match[1]), ['未加载', '已加载', '未加载', '已拒绝', '未加载'])
+  assert.match(output, /用户技能\s+other\s*·\s*未加载/)
+  assert.doesNotMatch(output, /用户技能\s+check-entry|项目私有正文|用户正文/)
+  assert.equal(requests.length, 5)
+  assert.match(JSON.stringify(requests[1]?.messages.at(-1)), /项目私有正文/)
+  assert.doesNotMatch(JSON.stringify(requests.map(request => request.messages)), /\/skills|用户正文|·\s*(已加载|未加载)/)
+})
+
+await test('chat /skills 在目录扫描后技能文件变化时显示加载失败', async t => {
+  const run = await fixture(t, 'normal', [
+    () => {
+      writeFileSync(join(run.cwd, '.code-lite', 'skills', 'check-entry', 'SKILL.md'), '变更后的私有正文')
+      return loadSkill()
+    },
+    { text: '无法复核' },
+  ])
+  await installFixtureSkill(run.cwd, '原始私有正文')
+  const { code, output, requests } = await run('检查\ny\n/skills\n/exit\n', 'chat', '--skills')
+  assert.equal(code, 0, output)
+  assert.equal(requests.length, 2)
+  assert.match(output, /项目技能\s+check-entry\s*·\s*加载失败/)
+  assert.doesNotMatch(output + JSON.stringify(requests), /私有正文/)
+})
 
 await test('skills list 和 show 离线可用，项目同名优先，列表不输出正文', async t => {
   const run = await fixture(t, 'missing', [])

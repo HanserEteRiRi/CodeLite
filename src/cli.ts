@@ -206,7 +206,7 @@ export function formatHelp(): string {
 项目指令
   交互启动时可选择是否发送工作区 AGENTS.md。管道输入默认跳过。
   在 ask 或 chat 后紧跟 --instructions 表示同意本次发送，如 chat --instructions --save。
-  加 --skills 允许发送技能名称和简介。模型请求加载正文时需单独批准。
+  加 --skills 允许发送技能名称和简介。模型请求加载正文时需单独批准，chat 中可用 /skills 查看加载状态。
   ask 和 chat 均可用 --mcp 名称 选择用户服务，--project-mcp 名称 选择项目服务。
   可重复选择不同名的 stdio 或 HTTP 服务。连接、工具调用、资源读取和模板获取分别确认。
 

@@ -5,9 +5,23 @@ import type { SkillCommand } from './cli.ts'
 import { confirmChange } from './confirm.ts'
 import { prepareSkillChange, SkillPackageError } from './skill-package.ts'
 import { discoverSkills, type SkillInfo } from './skills.ts'
+import type { SkillStatus } from './tools/load-skill.ts'
 
-export function skillLabel(skill: SkillInfo) {
+export function skillLabel(skill: Pick<SkillInfo, 'scope' | 'name'>) {
   return `${skill.scope === 'project' ? '项目' : '用户'}技能  ${skill.name}`
+}
+
+export function formatSkillStatus(status: SkillStatus | undefined) {
+  if (!status) return '本次对话未启用技能。可用 chat --skills 启动。'
+  const { entries, skipped } = status
+  const labels = { idle: '未加载', loaded: '已加载', denied: '已拒绝', failed: '加载失败' }
+  const loaded = entries.filter(entry => entry.state === 'loaded').length
+  const lines = entries.length
+    ? [`可用技能 ${entries.length} 项 · 最近一轮已加载 ${loaded} 项`]
+    : ['未发现可用技能，请检查项目或用户目录下的 .code-lite/skills。']
+  for (const entry of entries) lines.push(`  ${skillLabel(entry)} · ${labels[entry.state]}`)
+  if (skipped) lines.push(`已跳过 ${skipped} 个无效或不可读的技能项。`)
+  return lines.join('\n')
 }
 
 export async function localSkills() {

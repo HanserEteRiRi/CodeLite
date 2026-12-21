@@ -8,7 +8,7 @@ import type { TurnEvent } from './core/turn.ts'
 import { runDemo } from './demo.ts'
 import { readProjectInstructions } from './project-instructions.ts'
 import { runSessions } from './session-commands.ts'
-import { localSkills, skillLabel } from './skill-commands.ts'
+import { formatSkillStatus, localSkills, skillLabel } from './skill-commands.ts'
 import { openAgentMcp } from './mcp-agent.ts'
 import { formatMcpStatus } from './mcp-status.ts'
 
@@ -100,7 +100,8 @@ export async function reviewProjectInstructions(
   return /^(y|yes)$/i.test(answer?.trim() ?? '')
 }
 
-const chatHelp = '/help 查看帮助 · /context 查看预算 · /mcp 查看服务状态 · /compact 请求模型摘要（可能计费） · /rename 标题 修改已保存的会话名 · /clear 清空对话 · /exit 退出'
+const chatHelp = '/help 查看帮助 · /context 查看预算 · /mcp 查看服务状态 · /skills 查看技能状态\n' +
+  '/compact 请求模型摘要（可能计费） · /rename 标题 修改已保存的会话名 · /clear 清空对话 · /exit 退出'
 
 function showContext({ input, limit, source }: ContextBudget) {
   const method = source === 'estimate' ? '本地估算' : '按服务用量校准'
@@ -128,6 +129,10 @@ async function chatLoop(
       if (!chat.saved) display('未开启会话保存。请用 chat --save 开始可保存的对话。')
       else if (!title) display('请使用 /rename 新标题。')
       else await runSessions('rename', chat.saved.id, title)
+      continue
+    }
+    if (input === '/skills') {
+      display(formatSkillStatus(chat.skillStatus()))
       continue
     }
     if (input === '/mcp') {
@@ -322,13 +327,13 @@ async function runTerminal(
         const catalog = await localSkills()
         if (catalog.entries.length) {
           display(`已启用 ${catalog.entries.length} 项技能。模型将收到名称和简介，发送正文前会单独询问。`)
-          options.skills = {
-            catalog,
-            async confirm(entry, reference) {
-              return await confirm(`允许将${skillLabel(entry)} 的 ${reference ?? 'SKILL.md 正文'} 发送给模型吗？`) === 'once'
-            },
-          }
         } else display('未发现可用技能，本次不启用 load_skill。')
+        options.skills = {
+          catalog,
+          async confirm(entry, reference) {
+            return await confirm(`允许将${skillLabel(entry)} 的 ${reference ?? 'SKILL.md 正文'} 发送给模型吗？`) === 'once'
+          },
+        }
         if (signal.aborted) return 130
       }
       if (flags?.mcp?.length) {

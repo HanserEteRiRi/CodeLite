@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { discoverSkills } from '../src/skills.ts'
+import { createSkillTools } from '../src/tools/load-skill.ts'
 
 const secret = '私有技能正文'
 
@@ -41,6 +42,44 @@ await test('两个技能目录均不存在时返回空目录，按名加载拒�
   assert.deepEqual(catalog.entries, [])
   assert.equal(catalog.skipped, 0)
   await rejectSafely(catalog.load('missing'))
+})
+
+await test('技能状态只读本轮记录，文件变化导致加载失败时不能申请资料', async t => {
+  const { save, discover } = await fixture(t)
+  const file = await save('review', secret)
+  const catalog = await discover()
+  let confirmations = 0
+  const skills = createSkillTools({ catalog, confirm() { confirmations++; return Promise.resolve(true) } })
+  const [load, reference] = skills.tools
+  assert.ok(load && reference)
+  await writeFile(file, '内容已变更')
+  assert.deepEqual(skills.status(), {
+    skipped: 0, entries: [{ scope: 'project', name: 'review', state: 'idle' }],
+  })
+  assert.equal(confirmations, 0)
+  await load.execute({ name: 'review' })
+  assert.equal(skills.status().entries[0]?.state, 'failed')
+  assert.doesNotMatch(JSON.stringify(skills.status()), /私有技能正文|内容已变更|临时项目/)
+  await reference.execute({ name: 'review', path: 'references/guide.md' })
+  assert.equal(confirmations, 1)
+})
+
+await test('同一轮内再次拒绝不抹去已加载事实，重置后必须重新加载正文', async t => {
+  const { save, discover } = await fixture(t)
+  await save('review', secret)
+  let approvals = 0
+  const skills = createSkillTools({
+    catalog: await discover(), confirm: () => Promise.resolve(++approvals === 1),
+  })
+  const [load, reference] = skills.tools
+  assert.ok(load && reference)
+  await load.execute({ name: 'review' })
+  await load.execute({ name: 'review' })
+  assert.equal(skills.status().entries[0]?.state, 'loaded')
+  skills.reset()
+  assert.equal(skills.status().entries[0]?.state, 'idle')
+  await reference.execute({ name: 'review', path: 'references/guide.md' })
+  assert.equal(approvals, 2)
 })
 
 await test('项目技能覆盖同名用户技能，其余用户技能可用，按名称排序且目录不含正文', async t => {

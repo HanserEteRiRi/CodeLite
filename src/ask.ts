@@ -143,7 +143,7 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
   async function send(prompt: string) {
     ensureIdle()
     busy = true
-    skills?.startTurn()
+    skills?.reset()
     const refs: string[] = []
     let remembered = false
     try {
@@ -205,6 +205,7 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
     busy = true
     try {
       session.clear()
+      skills?.reset()
       await persist('clear')
       await store.clear().catch(cleanupFailed)
     } finally {
@@ -226,6 +227,7 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
 
   return {
     send, clear, compact, context: () => session.context(),
+    skillStatus: () => skills?.status(),
     saved: log && { id: log.id, interrupted: log.interrupted, count: session.messageCount },
     close: () => store.clear().catch(cleanupFailed),
   }

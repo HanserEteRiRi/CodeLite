@@ -205,3 +205,9 @@ Node.js 26.15.0 下 npm run check 通过，295 项中 294 项通过、0 项失�
 chat 的 /mcp 只显示本次选择的服务。src/mcp-agent.ts 记录审批、连接结果与实际注册数量，src/mcp-connection.ts 在通信时更新错误，src/mcp-status.ts 根据连接信号生成报告。src/terminal.ts 本地处理查询，不请求模型或探测服务，/clear 后保留，退出时释放。
 
 Node.js 26.15.0 下 npm run check 通过，300 项中 299 项通过、0 项失败，1 项因 Windows 文件符号链接权限跳过。
+
+## 2026-12-21 · 第 36 步
+
+chat 的 /skills 显示会话目录、来源和最近一轮的加载状态。src/tools/load-skill.ts 记录本轮成功加载、拒绝或失败，只有加载成功才能申请附件。src/ask.ts 在新问题和 /clear 时重置状态。src/terminal.ts 与 src/skill-commands.ts 本地显示，不重新扫描或请求模型。未启用与空目录单独提示，恢复会话不继承旧的加载状态。
+
+Node.js 26.15.0 下 npm run check 通过，306 项中 305 项通过、0 项失败，1 项因 Windows 文件符号链接权限跳过。
