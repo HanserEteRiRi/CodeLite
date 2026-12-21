@@ -1,19 +1,14 @@
 import Anthropic from '@anthropic-ai/sdk'
 import type { MessageStream } from '@anthropic-ai/sdk/lib/MessageStream'
-
-export interface ConnectionOptions {
-  model: string
-  baseURL: string
-  apiKey?: string
-  authToken?: string
-}
+import { readTokenUsage } from './core/context.ts'
+import type { ConnectionOptions, ProbeResult } from './model-provider.ts'
 
 export function createClient(options: ConnectionOptions) {
   const ignoreLog = () => undefined
   return new Anthropic({
     baseURL: options.baseURL,
-    apiKey: options.apiKey ?? null,
-    authToken: options.authToken ?? null,
+    apiKey: 'apiKey' in options ? options.apiKey : null,
+    authToken: 'authToken' in options ? options.authToken : null,
     maxRetries: 0,
     logLevel: 'off',
     logger: { debug: ignoreLog, info: ignoreLog, warn: ignoreLog, error: ignoreLog },
@@ -79,4 +74,29 @@ export function diagnostic(error: unknown, timedOut: boolean) {
     return `模型服务返回 HTTP ${error.status}，${httpHint(error.status)}`
   }
   return '模型回复不完整或格式无效'
+}
+
+export async function probeAnthropic(
+  config: ConnectionOptions, prompt: string, maxTokens: number, signal: AbortSignal,
+): Promise<ProbeResult> {
+  signal.throwIfAborted()
+  try {
+    const client = createClient(config)
+    const stream = client.messages.stream({
+      model: config.model,
+      messages: [{ role: 'user', content: prompt }],
+      max_tokens: maxTokens,
+    }, { signal })
+    const message = await receiveMessage(stream, signal)
+    const capped = message.stop_reason === 'max_tokens'
+    if (message.role !== 'assistant' || (!capped && message.stop_reason !== 'end_turn') ||
+        message.content.some(block => !['text', 'thinking', 'redacted_thinking'].includes(block.type)) ||
+        !message.content.some(block => block.type === 'text' && typeof block.text === 'string' && block.text.trim())) {
+      return { ok: false, reason: '服务已响应，但未返回正常结束的非空文本，请检查模型和流式协议' }
+    }
+    return { ok: true, capped, usage: readTokenUsage(message.usage) }
+  } catch (error) {
+    signal.throwIfAborted()
+    return { ok: false, reason: diagnostic(error, false) }
+  }
 }

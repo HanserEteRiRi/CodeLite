@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { createServer, type ServerResponse } from 'node:http'
 import { test, type TestContext } from 'node:test'
 import { probeModel } from '../src/model-connection.ts'
+import { anthropicProvider } from '../src/model-provider.ts'
 
 async function service(t: TestContext, respond: (response: ServerResponse) => void) {
   const headers = process.env.ANTHROPIC_CUSTOM_HEADERS
@@ -20,7 +21,7 @@ async function service(t: TestContext, respond: (response: ServerResponse) => vo
   await once(server, 'listening')
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
-  return { baseURL: `http://127.0.0.1:${address.port}`, model: 'test-model', apiKey: 'test-key' }
+  return { provider: anthropicProvider, baseURL: `http://127.0.0.1:${address.port}`, model: 'test-model', apiKey: 'test-key' }
 }
 
 await test('检测在响应流停滞时超时，等待响应时也能主动取消', { timeout: 10000 }, async t => {

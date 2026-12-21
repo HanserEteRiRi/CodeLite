@@ -11,6 +11,7 @@ interface WorkspaceOptions {
 }
 
 interface SessionOptions extends WorkspaceOptions {
+  provider?: string
   model: string
   baseURL: string
   resume?: string
@@ -112,10 +113,11 @@ function storageError(): never {
 }
 
 async function start(options: SessionOptions) {
-  const { resume, model, baseURL } = options
+  const { resume, model, baseURL, provider = 'anthropic' } = options
   if (resume !== undefined && !uuid.test(resume)) throw new Error('会话 ID 无效')
   const { workspace, directory } = await location(options, true)
-  const fingerprint = hash(JSON.stringify([model, baseURL]))
+  // 旧版 v1 会话只使用 Anthropic 协议，保留原指纹以便恢复。
+  const fingerprint = hash(JSON.stringify(provider === 'anthropic' ? [model, baseURL] : [model, baseURL, provider]))
   const filename = (id: string) => join(directory, id + '.jsonl')
   let restored: unknown
   let interrupted = false

@@ -59,7 +59,8 @@ await test('config 只读显示，忽略工作区同名文件', t => {
   const output = run('config')
   assert.equal(output, run('config show'))
   assert.doesNotMatch(output, /project-model/)
-  assert.match(output, /默认/)
+  assert.match(output, /^模型协议 {2}Anthropic Messages · 默认$/m)
+  assert.match(run('config show', { CODELITE_PROVIDER: 'anthropic' }), /模型协议 {2}Anthropic Messages · 环境变量/)
   assert.match(output, /未设置/)
   assert.equal(existsSync(file), false)
 })
@@ -78,7 +79,9 @@ await test('保存后跨目录生效，显示来源和服务 origin，默认不�
   const auth = { ANTHROPIC_API_KEY: credentials.ANTHROPIC_API_KEY }
   assert.match(run('chat', auth, '/exit\n', 1, other), /ANTHROPIC_BASE_URL/)
   const explicit = { ...auth, ANTHROPIC_BASE_URL: snapshot.ANTHROPIC_BASE_URL }
-  assert.match(run('chat', explicit, '/exit\n', 0, other), /自动摘要已开启/)
+  const chat = run('chat', explicit, '/exit\n', 0, other)
+  assert.match(chat, /自动摘要已开启/)
+  assert.match(chat, /Anthropic Messages/)
   const override = run('config', {
     ...auth, ANTHROPIC_MODEL: 'temporary-model', ANTHROPIC_BASE_URL: 'https://other.invalid',
     CODELITE_CONTEXT_WINDOW: '72000', CODELITE_AUTO_COMPACT: '0',

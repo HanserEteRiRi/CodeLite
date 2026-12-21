@@ -235,3 +235,9 @@ Node.js 26.15.0 下 npm run check 通过，327 项中 325 项通过、0 项失�
 config test 经确认后发送一次短消息，检查流式文本、耗时和用量。src/model-connection.ts 不进入 Agent 循环，src/anthropic-client.ts 与正常对话共用认证、流校验和诊断。已更新本机安装版。仅使用本机模拟服务，未验证真实 API。详见[变更日志](docs/changes/2026-12-22-003-model-connection.md)。
 
 Node.js 26.15.0 下 npm run check 通过，338 项中 336 项通过、0 项失败，非 Windows 用例和文件符号链接权限用例各跳过 1 项。
+
+## 2026-12-22 · 第 41 步
+
+src/model-provider.ts 统一检测和会话接口。config show、config test、ask 与 chat 显示模型协议，默认 anthropic，拒绝未知 CODELITE_PROVIDER。会话指纹区分协议，原 Anthropic 会话兼容。已更新本机安装版。详见[变更日志](docs/changes/2026-12-22-004-provider-interface.md)。
+
+Node.js 26.15.0 下 npm run check 通过，343 项中 341 项通过、0 项失败，非 Windows 和符号链接权限用例各跳过 1 项。第 42 步接入 OpenAI Responses API，先用模拟服务验证独立配置和凭证隔离、连接检测及流式文本。

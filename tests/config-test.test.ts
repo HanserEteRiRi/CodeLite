@@ -62,13 +62,16 @@ async function fixture(t: TestContext, response: number | 'truncated' = 200) {
   assert.ok(address && typeof address !== 'string')
   const origin = `http://127.0.0.1:${address.port}`
 
-  async function run(input: string, status: number, mode?: 'missing' | 'extra' | 'interactive') {
-    const args = mode === 'extra' ? ['private-extra'] : []
-    const child = spawn(process.execPath, [entry, 'config', 'test', ...args], {
+  async function run(
+    input: string, status: number, mode?: 'missing' | 'extra' | 'interactive' | 'unknown',
+    args = mode === 'extra' ? ['config', 'test', 'private-extra'] : ['config', 'test'],
+  ) {
+    const child = spawn(process.execPath, [entry, ...args], {
       cwd, timeout: 15000, windowsHide: true,
       env: {
         SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, TMP: home, TEMP: home, TMPDIR: home,
         ANTHROPIC_BASE_URL: origin + '/private-path',
+        CODELITE_PROVIDER: mode === 'unknown' ? 'private-provider' : undefined,
         ANTHROPIC_MODEL: mode === 'missing' ? '' : model, ANTHROPIC_API_KEY: mode === 'missing' ? '' : apiKey,
       },
     })
@@ -89,6 +92,7 @@ async function fixture(t: TestContext, response: number | 'truncated' = 200) {
     assert.equal(code, status, output)
     if (mode === 'interactive') {
       assert.ok(prompt.includes(origin) && prompt.includes(model), prompt)
+      assert.match(prompt, /Anthropic Messages/)
       assert.match(prompt, /计费|收费|费用/)
     }
     assert.deepEqual(await readdir(cwd), ['AGENTS.md'])
@@ -97,6 +101,14 @@ async function fixture(t: TestContext, response: number | 'truncated' = 200) {
   }
   return { run, requests }
 }
+
+await test('未知协议在发请求前报错，隐藏协议值和凭证', async t => {
+  const { run, requests } = await fixture(t)
+  for (const args of [['config', 'show'], ['ask', 'hello'], ['chat'], ['config', 'test']]) {
+    assert.match(await run('y\n', 1, 'unknown', args), /CODELITE_PROVIDER/)
+  }
+  assert.deepEqual(requests, [])
+})
 
 await test('config test 确认前说明目标与费用，只发送一次固定探测并隐藏回复', async t => {
   const { run, requests } = await fixture(t)

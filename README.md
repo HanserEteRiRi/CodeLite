@@ -68,7 +68,9 @@ codelite chat
 
 ## 让下次启动记住模型
 
-运行 `codelite config show`，检查模型、服务、上下文窗口、自动摘要和凭证的来源。查看配置不会联网、解密或显示密钥。服务只显示协议、主机和端口。
+运行 `codelite config show`，检查模型协议、模型、服务、上下文窗口、自动摘要和凭证的来源。查看配置不会联网、解密或显示密钥。服务只显示协议、主机和端口。
+
+当前支持 **Anthropic Messages**。使用兼容服务时，请确认它支持该协议。仅更换服务地址无法直接接入 OpenAI 官方 API。连接检测和对话启动时都会显示实际使用的模型协议。
 
 | 命令 | 确认后的效果 |
 |---|---|
@@ -297,7 +299,7 @@ MCP 服务 · 已连接 1/2 · 本次对话记录，未探测远端
 
 ### 退出后接着聊
 
-普通 `chat` 退出后无法恢复。想分几次完成任务，可以运行 `codelite chat --save`，对话中输入 `/rename 入口重构`。下次回到同一个项目目录，用相同的模型和服务地址继续。
+普通 `chat` 退出后无法恢复。想分几次完成任务，可以运行 `codelite chat --save`，对话中输入 `/rename 入口重构`。下次回到同一个项目目录，用相同的模型协议、模型和服务地址继续。已有的 Anthropic 会话无需转换。
 
 ```powershell
 codelite sessions
@@ -353,6 +355,7 @@ codelite sessions show $sessionId
 
 | 环境变量 | 用途 |
 |---|---|
+| `CODELITE_PROVIDER` | 当前支持 `anthropic`，默认无需设置。填写未知值时，程序会在请求前停止 |
 | `ANTHROPIC_AUTH_TOKEN` | 使用 Bearer 令牌认证。与 API 密钥同时设置时优先使用令牌 |
 | `ANTHROPIC_BASE_URL` | 默认使用 `https://api.anthropic.com`。自定义地址需可信并支持 Messages 流式协议，仅本机回环地址允许 HTTP |
 | `CODELITE_CONTEXT_WINDOW` | 默认按 128000 个 Token 估算窗口，预留 8192 个用于输出。请按模型能力设置大于 8192 的整数 |

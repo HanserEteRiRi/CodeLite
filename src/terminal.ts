@@ -255,7 +255,7 @@ async function runTerminal(
   let mcp: Awaited<ReturnType<typeof openAgentMcp>> | undefined
   try {
     if (config) {
-      display(`CodeLite · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
+      display(`CodeLite · ${config.provider.label} · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
       const instructions = flags?.instructions
       let projectInstructions: string | undefined
       // 自动发现仅限交互终端，避免把管道里的任务或工具审批当成发送许可。
@@ -349,7 +349,7 @@ async function runTerminal(
         if (config.autoCompact) display('自动摘要已开启，输入预算达到 85% 时可能额外请求一次模型并产生费用。')
         const chat = await createChat(config, options, save).catch((error: unknown) => {
           if (!save) throw error
-          console.error('无法打开会话，请核对 ID、工作区、模型、服务地址以及本机日志的权限和完整性。')
+          console.error('无法打开会话，请核对 ID、工作区、模型协议、模型、服务地址以及本机日志的权限和完整性。')
         })
         if (!chat) return 1
         try {

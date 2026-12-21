@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import type Anthropic from '@anthropic-ai/sdk'
 import { runAgentTurn } from './core/agent.ts'
 import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
 import type { ContextBudget, TokenUsage } from './core/context.ts'
@@ -8,6 +7,8 @@ import { createToolRegistry } from './core/tools.ts'
 import { replayTurn, type ToolCall, type TurnEvent } from './core/turn.ts'
 import type { AgentMcpTool } from './mcp-agent.ts'
 import type { ModelConfig } from './model-config.ts'
+import type { ModelTool } from './model-provider.ts'
+import { createSystemPrompt } from './system-prompt.ts'
 import { openSessionLog, type SessionEventType } from './session-store.ts'
 import { askUserTool } from './tools/ask-user.ts'
 import { createCommandTool } from './tools/command.ts'
@@ -19,11 +20,11 @@ import { createResultStore } from './tools/tool-results.ts'
 const string = { type: 'string' }
 const nonempty = { type: 'string', minLength: 1 }
 const integer = (minimum: number, maximum?: number) => ({ type: 'integer', minimum, maximum })
-const schema = (properties: Record<string, unknown>, required: string[] = []): Anthropic.Tool['input_schema'] =>
+const schema = (properties: Record<string, unknown>, required: string[] = []): ModelTool['inputSchema'] =>
   ({ type: 'object', properties, required, additionalProperties: false })
 const page = { path: nonempty, offset: integer(0) }
 const replacement = { search: nonempty, replace: string, replaceAll: { type: 'boolean' } }
-const schemas: Record<string, Anthropic.Tool['input_schema']> = {
+const schemas: Record<string, ModelTool['inputSchema']> = {
   ask_user: schema({ question: nonempty }, ['question']),
   load_skill: schema({ name: nonempty }, ['name']),
   read_skill_reference: schema({ name: nonempty, path: nonempty }, ['name', 'path']),
@@ -75,18 +76,21 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
     ...external,
   ])
   const tools = catalog.map(tool => {
-    const input_schema = inputs.get(tool.name) ?? schemas[tool.name]
-    if (!input_schema) throw new Error('工具缺少参数声明')
-    return { ...tool, input_schema }
+    const inputSchema = inputs.get(tool.name) ?? schemas[tool.name]
+    if (!inputSchema) throw new Error('工具缺少参数声明')
+    return { ...tool, inputSchema }
   })
-  const { createAnthropicSession } = await import('./anthropic.ts')
+  const { provider, ...connection } = config
   const log = save && await openSessionLog({
-    workspace: root, model: config.model, baseURL: config.baseURL, ...save,
+    workspace: root, provider: provider.id, model: config.model, baseURL: config.baseURL, ...save,
   })
-  const session = createAnthropicSession({
-    ...config, tools, compactableTools, onText: options.onText, onError: options.onError,
+  const systemPrompt = createSystemPrompt({
+    tools,
     ...(options.projectInstructions && { projectInstructions: options.projectInstructions }),
     ...(options.skills && { skills: options.skills.catalog.entries }),
+  })
+  const session = await provider.createSession({
+    ...connection, systemPrompt, tools, compactableTools, onText: options.onText, onError: options.onError,
     onCompact: (count, savedBytes) => options.onCompact?.(count, savedBytes),
     onSnip: (count, savedTokens) => options.onSnip?.(count, savedTokens),
     onSummary: message => options.onSummary?.(message),

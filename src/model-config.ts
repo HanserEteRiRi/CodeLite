@@ -3,6 +3,7 @@ import { cliName } from './cli.ts'
 import { ConfigStoreError, openConfigFile } from './config-store.ts'
 import { confirmChange } from './confirm.ts'
 import { DEFAULT_CONTEXT_WINDOW } from './core/context.ts'
+import { selectProvider, type ModelProvider } from './model-provider.ts'
 import {
   checkModel, ConfigError, defaultURL, normalizeURL, parseCompact, parseSaved, parseWindow,
   type Credential, type Saved, type Settings,
@@ -13,7 +14,7 @@ import { protectCredential, unprotectCredential } from './windows-credential.ts'
 
 const openFile = () => openConfigFile(homedir(), 'model.json', 64 * 1024)
 
-export type ModelConfig = Settings & Credential
+export type ModelConfig = Settings & Credential & { provider: ModelProvider }
 
 function safeMessage(error: unknown) {
   return error instanceof ConfigError || error instanceof ConfigStoreError ? error.message :
@@ -21,6 +22,7 @@ function safeMessage(error: unknown) {
 }
 
 function resolveSettings(env: NodeJS.ProcessEnv, saved?: Saved) {
+  const provider = selectProvider(env)
   const model = env.ANTHROPIC_MODEL?.trim()
   const baseURL = env.ANTHROPIC_BASE_URL?.trim()
   const window = env.CODELITE_CONTEXT_WINDOW?.trim()
@@ -36,6 +38,7 @@ function resolveSettings(env: NodeJS.ProcessEnv, saved?: Saved) {
   const credential: Credential | undefined = authToken ? { authToken } : apiKey ? { apiKey } : undefined
   const source = (fromEnv: boolean) => fromEnv ? '环境变量' : saved ? '用户配置' : '默认'
   const sources = {
+    provider: env.CODELITE_PROVIDER?.trim() ? '环境变量' : '默认',
     model: settings.model ? source(Boolean(model)) : '未设置',
     baseURL: source(Boolean(baseURL)),
     contextWindow: source(window !== undefined),
@@ -50,10 +53,11 @@ function resolveSettings(env: NodeJS.ProcessEnv, saved?: Saved) {
   } else if (!credential && saved?.protectedCredential && settings.baseURL !== saved.baseURL) {
     warning = '服务地址已变化，不能复用已保存的凭证。请为新地址提供环境变量凭证。'
   }
-  return { settings, sources, credential, warning }
+  return { provider, settings, sources, credential, warning }
 }
 
-function describe({ settings, sources, warning }: ReturnType<typeof resolveSettings>) {
+function describe({ provider, settings, sources, warning }: ReturnType<typeof resolveSettings>) {
+  console.log(`模型协议  ${provider.label} · ${sources.provider}`)
   console.log(`模型  ${settings.model || '未设置'} · ${sources.model}`)
   console.log(`服务  ${new URL(settings.baseURL).origin} · ${sources.baseURL}`)
   console.log(`上下文窗口  ${settings.contextWindow} · ${sources.contextWindow}`)
@@ -76,13 +80,13 @@ async function unlock(blob: string, baseURL: string): Promise<Credential> {
 export async function modelConfig(env: NodeJS.ProcessEnv): Promise<ModelConfig | string> {
   try {
     const saved = parseSaved((await openFile()).original)
-    const { settings, credential, warning } = resolveSettings(env, saved)
+    const { provider, settings, credential, warning } = resolveSettings(env, saved)
     if (warning) return warning
     const auth = credential ?? (saved?.protectedCredential && await unlock(saved.protectedCredential, settings.baseURL))
     if (!settings.model || !auth) {
       return `请设置 ANTHROPIC_MODEL 和 ANTHROPIC_API_KEY（或 ANTHROPIC_AUTH_TOKEN）。运行 ${cliName} config setup 进行配置，或用 ${cliName} config show 查看来源。离线体验请运行 ${cliName} demo。`
     }
-    return { ...settings, ...auth }
+    return { provider, ...settings, ...auth }
   } catch (error) {
     return safeMessage(error)
   }
@@ -104,7 +108,9 @@ async function prepareFromEnv(withCredential: boolean): Promise<SavePlan | undef
 }
 
 async function prepareSetup(original?: Buffer) {
+  const provider = selectProvider(process.env)
   const saved = parseSaved(original)
+  console.log(`模型协议  ${provider.label}`)
   let input: ReturnType<typeof openSetupInput>
   try {
     input = openSetupInput()

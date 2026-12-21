@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { openSessionLog } from '../src/session-store.ts'
 
@@ -81,6 +82,34 @@ await test('拒绝非法会话 ID、不同工作区、模型或服务地址', as
   for (const change of [{ workspace: other }, { model: 'other' }, { baseURL: 'https://other.invalid' }]) {
     await assert.rejects(openSessionLog({ ...options, ...change, resume: log.id }))
   }
+})
+
+await test('默认协议和显式 Anthropic 兼容旧版 v1 会话指纹', async t => {
+  const { options, log, file, resume } = await fixture(t)
+  const legacy = createHash('sha256').update(JSON.stringify([options.model, options.baseURL])).digest('hex')
+  const header = await readFile(file, 'utf8')
+  assert.ok(header.includes('"version":1'))
+  assert.ok(header.includes(`"fingerprint":"${legacy}"`))
+  const checkpoint = { messages: ['原始任务'] }
+  await log.append('turn', checkpoint)
+  const branch = await openSessionLog({ ...options, provider: 'anthropic', resume: log.id })
+  assert.deepEqual(branch.restored, checkpoint)
+  assert.deepEqual((await resume(branch.id)).restored, checkpoint)
+  await assert.rejects(openSessionLog({ ...options, provider: 'fixture-a', resume: log.id }))
+})
+
+await test('相同模型和地址仅允许同协议恢复，文件头不暴露配置', async t => {
+  const { options, file, resume } = await fixture(t)
+  const provider = 'fixture-a'
+  const log = await openSessionLog({ ...options, provider })
+  const header = await readFile(join(dirname(file), log.id + '.jsonl'), 'utf8')
+  for (const value of [provider, options.model, options.baseURL]) assert.ok(!header.includes(value))
+  const checkpoint = { messages: ['原始任务'] }
+  await log.append('turn', checkpoint)
+  const branch = await openSessionLog({ ...options, provider, resume: log.id })
+  assert.deepEqual(branch.restored, checkpoint)
+  await assert.rejects(resume(log.id))
+  await assert.rejects(openSessionLog({ ...options, provider: 'fixture-b', resume: log.id }))
 })
 
 await test('中间记录损坏时即使后面有完整检查点也拒绝恢复', async t => {

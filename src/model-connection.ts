@@ -1,36 +1,27 @@
-import { createClient, diagnostic, receiveMessage, type ConnectionOptions } from './anthropic-client.ts'
 import { openConfirmations } from './confirm.ts'
-import { readTokenUsage } from './core/context.ts'
 import { modelConfig } from './model-config.ts'
+import type { ConnectionOptions, ModelProvider } from './model-provider.ts'
 
-const maxTokens = 8
+const prompt = 'Reply with OK.'
 const deadlineMs = 15_000
 
-// 仅检测正常对话所需的 Messages 流，不建立 Agent 回合或调用工具。
-export async function probeModel(config: ConnectionOptions, signal: AbortSignal, timeoutMs = deadlineMs) {
+// 确认提示和请求使用同一个适配器，检测不创建会话。
+export async function probeModel(
+  { provider, ...connection }: ConnectionOptions & { provider: ModelProvider },
+  signal: AbortSignal, timeoutMs = deadlineMs,
+) {
   signal.throwIfAborted()
   const timeout = AbortSignal.timeout(timeoutMs)
   const active = AbortSignal.any([signal, timeout])
   const start = performance.now()
   const elapsed = () => Math.round(performance.now() - start)
   try {
-    const client = createClient(config)
-    const stream = client.messages.stream({
-      model: config.model,
-      messages: [{ role: 'user', content: 'Reply with OK.' }],
-      max_tokens: maxTokens,
-    }, { signal: active })
-    const message = await receiveMessage(stream, active)
-    const capped = message.stop_reason === 'max_tokens'
-    if (message.role !== 'assistant' || (!capped && message.stop_reason !== 'end_turn') ||
-        message.content.some(block => !['text', 'thinking', 'redacted_thinking'].includes(block.type)) ||
-        !message.content.some(block => block.type === 'text' && typeof block.text === 'string' && block.text.trim())) {
-      return { ok: false as const, ms: elapsed(), reason: '服务已响应，但未返回正常结束的非空文本，请检查模型和流式协议' }
-    }
-    return { ok: true as const, ms: elapsed(), capped, usage: readTokenUsage(message.usage) }
-  } catch (error) {
+    const result = await provider.probe(connection, prompt, active)
+    active.throwIfAborted()
+    return { ...result, ms: elapsed() }
+  } catch {
     signal.throwIfAborted()
-    return { ok: false as const, ms: elapsed(), reason: diagnostic(error, timeout.aborted) }
+    return { ok: false as const, ms: elapsed(), reason: timeout.aborted ? '模型请求超时' : '无法完成模型连接检测' }
   }
 }
 
@@ -41,8 +32,8 @@ export async function runConnectionTest() {
     return 1
   }
 
-  console.log(`模型  ${config.model} · 服务  ${new URL(config.baseURL).origin}`)
-  console.log(`发送一次固定短消息「Reply with OK.」，最多请求 ${maxTokens} 个输出 Token，可能计费。不发送项目内容和对话历史。`)
+  console.log(`模型协议  ${config.provider.label} · 模型  ${config.model} · 服务  ${new URL(config.baseURL).origin}`)
+  console.log(`发送一次固定短消息「${prompt}」，最多请求 ${config.provider.probeTokens} 个输出 Token，可能计费。不发送项目内容和对话历史。`)
   const controller = new AbortController()
   const cancel = () => controller.abort()
   const prompts = openConfirmations(cancel)

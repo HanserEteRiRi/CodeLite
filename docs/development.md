@@ -453,3 +453,18 @@ Agent 只需要知道工具名称、说明和参数规则。传输层负责把�
 3. 仅接受含非空文本、没有工具请求且以 end_turn 或 max_tokens 结束的完整助手消息。检测不依赖回复措辞。终端显示请求总耗时和可用的用量数据，省略回复正文与原始服务错误。正常成功或主动拒绝返回 0，检测失败返回 1，中断返回 130。
 
 运行 `node --test tests/config-test.test.ts tests/model-connection.test.ts` 检查固定请求、确认、错误脱敏、无重试、流截断、超时和中止。测试使用临时目录、合成凭证和回环服务，不要求真实 API。
+
+## 第 41 步 · 统一模型供应商接口
+
+[模型协议选择](../src/model-provider.ts)把供应商的标识、名称、检测输出上限、连接检测和会话创建放在同一接口里。[配置模块](../src/model-config.ts)在启动时选择一次，不根据模型名或服务域名猜测协议。默认使用 Anthropic Messages，未知协议在网络请求前报错。供应商对象仅在内存中使用，原有设置文件无需迁移。
+
+1. [连接检测](../src/model-connection.ts)统一处理用户确认、超时、中止和耗时，适配器负责发送固定消息及验证回复。命令提示和实际请求使用同一个协议和输出上限。
+2. [会话入口](../src/ask.ts)把工具注册表投影成名称、描述和参数结构，结合[系统提示词](../src/system-prompt.ts)创建会话。工具执行函数、审批回调和临时文件留在应用层。[Anthropic 适配器](../src/anthropic.ts)将 inputSchema 转成 input_schema，保留原有系统提示、历史编码和摘要算法。
+3. 每轮通过 startTurn 获取模型。模型提出工具请求后，[Agent 循环](../src/core/agent.ts)执行审批和调度，回传结果，再次请求模型。只有完成或停在追问的回合才调用 remember。失败或取消时不提交本轮消息。
+4. [会话存储](../src/session-store.ts)为 Anthropic 保留原指纹规则，兼容 v1 日志。其他协议将协议标识纳入匹配，即使模型名和地址相同也不能继续旧协议的会话。
+
+可用 `node --test tests/model-provider.test.ts tests/session-store.test.ts tests/config-test.test.ts` 验证替换适配器、审批、历史提交、未知协议和会话隔离。
+
+### 下一步 · OpenAI Responses API
+
+第 42 步优先实现 OpenAI 适配器和独立配置入口。先用本机模拟服务验证协议选择、凭证和服务地址隔离、连接检测、流式文本和单次提问。随后验证工具调用与结果配对、多轮上下文、用量和会话恢复。接入前需明确 OpenAI 消息如何生成和保存，避免把 Anthropic 专用的历史内容块直接发送给另一协议。真实服务验证单独进行。
