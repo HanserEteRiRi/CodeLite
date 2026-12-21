@@ -140,7 +140,7 @@ export function parseArgs(args: string[]): ParseResult {
     return args[2]?.trim() ? 'chat' : 'missing-session'
   }
   if (arg === 'config') {
-    if (args.length === 1 || (args.length === 2 && ['show', 'save', 'clear'].includes(args[1] ?? ''))) return 'config'
+    if (args.length === 1 || (args.length === 2 && ['show', 'setup', 'save', 'clear'].includes(args[1] ?? ''))) return 'config'
     return args.length === 3 && args[1] === 'save' && args[2] === '--with-credential' ? 'config' : 'invalid-config'
   }
   if (arg === 'mcp') return parseMcpCommand(args.slice(1)) ? 'mcp' : 'invalid-mcp'
@@ -193,6 +193,7 @@ export function formatHelp(): string {
 用法
   ${cliName} [选项]
   ${cliName} config [show]    离线查看模型配置和来源，隐藏凭证
+  ${cliName} config setup     交互设置模型、服务和上下文，Windows 支持隐藏输入凭证
   ${cliName} config save [--with-credential]    从环境变量保存配置，Windows 可选加密保存凭证
   ${cliName} config clear     清除已保存的模型配置和凭证
   ${cliName} ask [--instructions] [--skills] [--mcp 名称] "你的问题"

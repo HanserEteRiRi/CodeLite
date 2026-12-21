@@ -46,6 +46,12 @@ function fixture(t: TestContext) {
   return { run, file, project, other, home }
 }
 
+await test('配置向导拒绝从管道读取，即使给出完整输入也不创建文件', t => {
+  const { run, file } = fixture(t)
+  assert.match(run('config setup', snapshot, 'model\n\n\n\n1\nprivate-key-test\ny\n', 1), /交互终端/)
+  assert.equal(existsSync(file), false)
+})
+
 await test('config 只读显示，忽略工作区同名文件', t => {
   const { run, project, file } = fixture(t)
   mkdirSync(join(project, '.code-lite'))

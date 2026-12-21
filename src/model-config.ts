@@ -2,73 +2,22 @@ import { homedir } from 'node:os'
 import { cliName } from './cli.ts'
 import { ConfigStoreError, openConfigFile } from './config-store.ts'
 import { confirmChange } from './confirm.ts'
-import { DEFAULT_CONTEXT_WINDOW, MAX_OUTPUT_TOKENS } from './core/context.ts'
+import { DEFAULT_CONTEXT_WINDOW } from './core/context.ts'
+import {
+  checkModel, ConfigError, defaultURL, normalizeURL, parseCompact, parseSaved, parseWindow,
+  type Credential, type Saved, type Settings,
+} from './model-settings.ts'
+import { collectSetup, type SavePlan } from './model-setup.ts'
+import { openSetupInput } from './setup-input.ts'
 import { protectCredential, unprotectCredential } from './windows-credential.ts'
 
-const defaultURL = 'https://api.anthropic.com'
 const openFile = () => openConfigFile(homedir(), 'model.json', 64 * 1024)
 
-interface Settings {
-  model: string
-  baseURL: string
-  contextWindow: number
-  autoCompact: boolean
-}
-
-interface Saved extends Settings {
-  version: 1
-  protectedCredential?: string
-}
-
-type Credential = { authToken: string } | { apiKey: string }
 export type ModelConfig = Settings & Credential
-
-class ConfigError extends Error {}
 
 function safeMessage(error: unknown) {
   return error instanceof ConfigError || error instanceof ConfigStoreError ? error.message :
     '无法处理用户模型配置，请检查 ~/.code-lite/model.json 的格式、权限和大小（上限 64 KiB）。'
-}
-
-function normalizeURL(raw: string) {
-  const url = URL.parse(raw)
-  const local = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  if (!url || url.username || url.password || /[?#]/.test(raw) ||
-      !(url.protocol === 'https:' || (local && url.protocol === 'http:'))) {
-    throw new ConfigError('ANTHROPIC_BASE_URL 需要 HTTPS 服务地址，只有本机回环地址可使用 HTTP。')
-  }
-  const baseURL = url.href.replace(/\/+$/, '').replace(/\/v1$/, '')
-  if (baseURL.endsWith('/') || baseURL.endsWith('/v1') || baseURL.length > 4096) {
-    throw new ConfigError('请检查 ANTHROPIC_BASE_URL 的长度和末尾路径。')
-  }
-  return baseURL
-}
-
-function checkSettings(settings: Settings) {
-  const { model, contextWindow } = settings
-  if (model.length > 256 || /[\p{Cc}\p{Cf}\s]/u.test(model)) {
-    throw new ConfigError('ANTHROPIC_MODEL 需要无空白或控制字符的模型 ID。')
-  }
-  if (!Number.isSafeInteger(contextWindow) || contextWindow <= MAX_OUTPUT_TOKENS) {
-    throw new ConfigError(`CODELITE_CONTEXT_WINDOW 必须是大于 ${MAX_OUTPUT_TOKENS} 的十进制安全整数。`)
-  }
-}
-
-function parseSaved(bytes?: Buffer): Saved | undefined {
-  if (!bytes) return
-  const data: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error()
-  const keys = ['version', 'model', 'baseURL', 'contextWindow', 'autoCompact', 'protectedCredential']
-  const saved = data as Partial<Saved>
-  if (Object.keys(data).some(key => !keys.includes(key)) || saved.version !== 1 ||
-      typeof saved.model !== 'string' || !saved.model || typeof saved.baseURL !== 'string' ||
-      normalizeURL(saved.baseURL) !== saved.baseURL || typeof saved.contextWindow !== 'number' ||
-      typeof saved.autoCompact !== 'boolean' || (saved.protectedCredential !== undefined &&
-      (typeof saved.protectedCredential !== 'string' || !/^[A-Za-z0-9+/]+=*$/.test(saved.protectedCredential)))) {
-    throw new Error()
-  }
-  checkSettings(saved as Saved)
-  return saved as Saved
 }
 
 function resolveSettings(env: NodeJS.ProcessEnv, saved?: Saved) {
@@ -76,17 +25,12 @@ function resolveSettings(env: NodeJS.ProcessEnv, saved?: Saved) {
   const baseURL = env.ANTHROPIC_BASE_URL?.trim()
   const window = env.CODELITE_CONTEXT_WINDOW?.trim()
   const compact = env.CODELITE_AUTO_COMPACT?.trim()
-  if (compact !== undefined && compact !== '0' && compact !== '1') {
-    throw new ConfigError('CODELITE_AUTO_COMPACT 需要 0 或 1。')
-  }
   const settings = {
-    model: model || saved?.model || '',
+    model: model ? checkModel(model) : saved?.model ?? '',
     baseURL: baseURL ? normalizeURL(baseURL) : saved?.baseURL ?? defaultURL,
-    contextWindow: window === undefined ? saved?.contextWindow ?? DEFAULT_CONTEXT_WINDOW
-      : /^\d+$/.test(window) ? Number(window) : NaN,
-    autoCompact: compact === undefined ? saved?.autoCompact ?? false : compact === '1',
+    contextWindow: window === undefined ? saved?.contextWindow ?? DEFAULT_CONTEXT_WINDOW : parseWindow(window),
+    autoCompact: compact === undefined ? saved?.autoCompact ?? false : parseCompact(compact),
   }
-  checkSettings(settings)
   const authToken = env.ANTHROPIC_AUTH_TOKEN?.trim()
   const apiKey = env.ANTHROPIC_API_KEY?.trim()
   const credential: Credential | undefined = authToken ? { authToken } : apiKey ? { apiKey } : undefined
@@ -136,7 +80,7 @@ export async function modelConfig(env: NodeJS.ProcessEnv): Promise<ModelConfig |
     if (warning) return warning
     const auth = credential ?? (saved?.protectedCredential && await unlock(saved.protectedCredential, settings.baseURL))
     if (!settings.model || !auth) {
-      return `请设置 ANTHROPIC_MODEL 和 ANTHROPIC_API_KEY（或 ANTHROPIC_AUTH_TOKEN）。运行 ${cliName} config show 查看来源。离线体验请运行 ${cliName} demo。`
+      return `请设置 ANTHROPIC_MODEL 和 ANTHROPIC_API_KEY（或 ANTHROPIC_AUTH_TOKEN）。运行 ${cliName} config setup 进行配置，或用 ${cliName} config show 查看来源。离线体验请运行 ${cliName} demo。`
     }
     return { ...settings, ...auth }
   } catch (error) {
@@ -144,7 +88,7 @@ export async function modelConfig(env: NodeJS.ProcessEnv): Promise<ModelConfig |
   }
 }
 
-async function saveSettings(file: Awaited<ReturnType<typeof openFile>>, withCredential: boolean) {
+async function prepareFromEnv(withCredential: boolean): Promise<SavePlan | undefined> {
   // 完整替换只使用当前进程的值，避免把旧服务的凭证带到新地址。
   const current = resolveSettings(process.env)
   const { settings, credential } = current
@@ -154,22 +98,43 @@ async function saveSettings(file: Awaited<ReturnType<typeof openFile>>, withCred
   describe(current)
   const message = withCredential ? '将使用 Windows 当前账户加密保存凭证。' : '不保存凭证，已有的加密凭证也会移除。'
   console.log('仅使用当前环境变量和默认值，服务地址的路径会明文保存，请勿在路径中包含密钥。')
-  if (!await confirmChange(`${message}确认替换用户模型配置？`)) return false
+  if (!await confirmChange(`${message}确认替换用户模型配置？`)) return
   const next: Saved = { version: 1, ...settings }
-  if (withCredential && credential) {
+  return withCredential && credential ? { next, credential } : { next }
+}
+
+async function prepareSetup(original?: Buffer) {
+  const saved = parseSaved(original)
+  let input: ReturnType<typeof openSetupInput>
+  try {
+    input = openSetupInput()
+  } catch {
+    throw new ConfigError('无法安全隐藏输入，请在交互终端运行 config setup。')
+  }
+  try {
+    return await collectSetup(saved, { ask: input.ask, write: line => console.log(line) }, process.platform === 'win32')
+  } finally {
+    input.close()
+  }
+}
+
+async function saveSettings(file: Awaited<ReturnType<typeof openFile>>, { next, credential }: SavePlan) {
+  if (credential) {
     const value = 'authToken' in credential ? 'token:' + credential.authToken : 'key:' + credential.apiKey
     try {
-      next.protectedCredential = await protectCredential(value, settings.baseURL)
+      next.protectedCredential = await protectCredential(value, next.baseURL)
     } catch {
       throw new ConfigError('Windows 凭证加密失败，未写入配置。')
     }
   }
   await file.save(next)
-  return true
 }
 
 export async function runConfig([action = 'show', option]: string[]) {
   try {
+    if (action === 'setup' && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+      throw new ConfigError('配置向导需要交互终端。使用管道时请通过环境变量和 config save 配置。')
+    }
     const file = await openFile()
     if (action === 'show') {
       describe(resolveSettings(process.env, parseSaved(file.original)))
@@ -185,9 +150,13 @@ export async function runConfig([action = 'show', option]: string[]) {
         console.log('已清除用户模型配置，环境变量仍然有效。')
         return 0
       }
-    } else if (await saveSettings(file, option === '--with-credential')) {
-      console.log('已保存至 ~/.code-lite/model.json。下次启动 ask 或 chat 时生效。')
-      return 0
+    } else {
+      const plan = action === 'setup' ? await prepareSetup(file.original) : await prepareFromEnv(option === '--with-credential')
+      if (plan) {
+        await saveSettings(file, plan)
+        console.log('已保存至 ~/.code-lite/model.json。下次启动 ask 或 chat 时生效。')
+        return 0
+      }
     }
     console.log('已取消。')
     return 0

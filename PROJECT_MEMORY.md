@@ -223,3 +223,9 @@ Node.js 26.15.0 下 npm run check 通过，307 项中 306 项通过、0 项失�
 config show、save、clear 管理用户目录的 .code-lite/model.json。src/model-config.ts 在 ask 和 chat 启动时解析环境变量、已保存配置及默认值。Windows 可通过 save --with-credential 加密保存凭证并绑定完整服务地址。src/config-store.ts 复用 MCP 的读写保护。已更新本机安装版，未设置真实凭证。详见[变更日志](docs/changes/2026-12-22-001-model-config.md)。
 
 Node.js 26.15.0 下 npm run check 通过，315 项中 313 项通过、0 项失败，非 Windows 用例和文件符号链接权限用例各跳过 1 项。
+
+## 2026-12-22 · 第 39 步
+
+codelite config setup 提供交互向导。src/setup-input.ts 隔离编辑和隐藏输入，src/model-setup.ts 收集并确认配置，src/model-settings.ts 统一校验，src/model-config.ts 复用凭证加密和写入流程。已更新本机安装版。详见[变更日志](docs/changes/2026-12-22-002-config-setup.md)。
+
+Node.js 26.15.0 下 npm run check 通过，327 项中 325 项通过、0 项失败，非 Windows 用例和文件符号链接权限用例各跳过 1 项。Windows 伪终端验证隐藏输入、加密保存、跨进程启动和 Ctrl+C 取消。

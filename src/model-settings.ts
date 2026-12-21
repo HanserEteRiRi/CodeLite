@@ -1,0 +1,71 @@
+import { MAX_OUTPUT_TOKENS } from './core/context.ts'
+
+export const defaultURL = 'https://api.anthropic.com'
+
+export interface Settings {
+  model: string
+  baseURL: string
+  contextWindow: number
+  autoCompact: boolean
+}
+
+export interface Saved extends Settings {
+  version: 1
+  protectedCredential?: string
+}
+
+export type Credential = { authToken: string } | { apiKey: string }
+
+export class ConfigError extends Error {}
+
+export function normalizeURL(raw: string) {
+  const url = URL.parse(raw)
+  const local = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if (!url || url.username || url.password || /[?#]/.test(raw) ||
+      !(url.protocol === 'https:' || (local && url.protocol === 'http:'))) {
+    throw new ConfigError('ANTHROPIC_BASE_URL 需要 HTTPS 服务地址，只有本机回环地址可使用 HTTP。')
+  }
+  const baseURL = url.href.replace(/\/+$/, '').replace(/\/v1$/, '')
+  if (baseURL.endsWith('/') || baseURL.endsWith('/v1') || baseURL.length > 4096) {
+    throw new ConfigError('请检查 ANTHROPIC_BASE_URL 的长度和末尾路径。')
+  }
+  return baseURL
+}
+
+export function checkModel(model: string) {
+  if (!model || model.length > 256 || /[\p{Cc}\p{Cf}\s]/u.test(model)) {
+    throw new ConfigError('ANTHROPIC_MODEL 需要无空白或控制字符的模型 ID。')
+  }
+  return model
+}
+
+export function parseWindow(value: string) {
+  const size = Number(value)
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(size) || size <= MAX_OUTPUT_TOKENS) {
+    throw new ConfigError(`CODELITE_CONTEXT_WINDOW 必须是大于 ${MAX_OUTPUT_TOKENS} 的十进制安全整数。`)
+  }
+  return size
+}
+
+export function parseCompact(value: string) {
+  if (value !== '0' && value !== '1') throw new ConfigError('CODELITE_AUTO_COMPACT 需要 0 或 1。')
+  return value === '1'
+}
+
+export function parseSaved(bytes?: Buffer): Saved | undefined {
+  if (!bytes) return
+  const data: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error()
+  const keys = ['version', 'model', 'baseURL', 'contextWindow', 'autoCompact', 'protectedCredential']
+  const saved = data as Partial<Saved>
+  if (Object.keys(data).some(key => !keys.includes(key)) || saved.version !== 1 ||
+      typeof saved.model !== 'string' || !saved.model || typeof saved.baseURL !== 'string' ||
+      normalizeURL(saved.baseURL) !== saved.baseURL || typeof saved.contextWindow !== 'number' ||
+      typeof saved.autoCompact !== 'boolean' || (saved.protectedCredential !== undefined &&
+      (typeof saved.protectedCredential !== 'string' || !/^[A-Za-z0-9+/]+=*$/.test(saved.protectedCredential)))) {
+    throw new Error()
+  }
+  checkModel(saved.model)
+  parseWindow(String(saved.contextWindow))
+  return saved as Saved
+}

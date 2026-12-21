@@ -433,3 +433,13 @@ Agent 只需要知道工具名称、说明和参数规则。传输层负责把�
 4. 对话过程中更改配置不会改变当前连接。下一次启动重新选择模型和窗口，恢复会话仍会验证模型和服务地址。
 
 运行 `node --test tests/model-config.test.ts tests/windows-credential.test.ts tests/mcp-store.test.ts` 检查用户和项目隔离、环境覆盖、加密凭证、回环认证、错误路径及共享读写保护。测试使用临时用户目录和合成凭证。
+
+## 第 39 步 · 交互式模型配置
+
+`codelite config setup` 只在输入和输出均为交互终端时工作，不启动 Agent、不请求模型、不读取项目配置。环境变量继续影响后续的 ask 和 chat，向导只从用户文件和程序默认值取初值。
+
+1. [配置入口](../src/model-config.ts)读取一次原文件以供保存时比对。[向导](../src/model-setup.ts)逐项询问并复用[字段校验](../src/model-settings.ts)。原来使用自定义服务时要求重新输入完整地址，规范化后的地址和路径相同才可以保留旧密文。
+2. [终端输入](../src/setup-input.ts)开启原始模式，让程序控制回显。每个问题使用独立的 readline 编辑器并关闭历史记录。密钥提示单独输出，编辑器的输出写入丢弃内容的流。Ctrl+C、输入结束或关闭会取消输入，退出时恢复终端模式。
+3. 最后一次确认前，待写入的非敏感设置与新凭证分开保存于内存。确认后，向导和环境变量导入共用加密及文件写入流程。取消不落盘，确认期间其他进程改动了文件则拒绝覆盖。
+
+运行 `node --test tests/model-setup.test.ts tests/setup-input.test.ts tests/model-config.test.ts` 检查模拟终端、输入校验、取消、凭证切换和管道拒绝。交互验收另用独立临时用户目录，在 Windows 终端输入合成凭证，验证无回显、重新启动和清除。
