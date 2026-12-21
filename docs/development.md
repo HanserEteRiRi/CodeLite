@@ -422,3 +422,14 @@ Agent 只需要知道工具名称、说明和参数规则。传输层负责把�
 3. 例如在目标项目运行 `codelite skills list`，npm 生成的启动器执行 `dist/main.js`。[命令解析](../src/cli.ts) 分派到[技能命令](../src/skill-commands.ts)，后者按 `process.cwd()` 和用户主目录发现技能，只在终端显示目录信息。
 
 运行 `node --test tests/package.test.ts` 可验证实际压缩包。测试将项目模块清单与 src 对照，使用临时缓存和安装目录离线安装，再从带有自建技能的外部工作区调用入口。删除或改名源码后，若清单提示多余模块，检查 dist 中是否有上次编译留下的同名产物。安装及更新步骤见 [README](../README.md)。
+
+## 第 38 步 · 用户模型配置和凭证
+
+[命令入口](../src/cli.ts)只允许查看、保存和清除配置，参数不接收凭证值。[配置模块](../src/model-config.ts)把进程环境、用户文件和默认值合并为一份启动配置。`config show` 使用同一套解析规则展示来源，只显示服务来源地址，不解密、不访问模型。保存操作完全取自环境变量与默认值，需确认后才替换文件。
+
+1. [共享文件模块](../src/config-store.ts)负责检查目录、普通文件、大小、写锁和写入前的原文比对。模型配置限 64 KiB，只认用户主目录下的 `.code-lite/model.json`。MCP 保留独立的结构校验和 256 KiB 上限。
+2. [Windows 适配器](../src/windows-credential.ts)通过固定的系统 PowerShell 脚本调用 [ProtectedData](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata.protect?view=netframework-4.8.1)。认证类型和凭证一起用当前账户保护，规范化服务地址含路径作为附加数据。子进程通过管道接收数据，命令行不包含凭证。加密失败时保留原文件。
+3. [终端入口](../src/terminal.ts)在加载项目指令和连接 MCP 前读取一次配置。显式环境凭证优先，自定义服务须同时指定环境地址，避免让文件决定环境凭证的去向。使用已保存的凭证时，只接受原地址。地址检查和解密均通过后，[会话](../src/ask.ts)把配置交给模型客户端与上下文预算模块。普通日志只取所需字段。
+4. 对话过程中更改配置不会改变当前连接。下一次启动重新选择模型和窗口，恢复会话仍会验证模型和服务地址。
+
+运行 `node --test tests/model-config.test.ts tests/windows-credential.test.ts tests/mcp-store.test.ts` 检查用户和项目隔离、环境覆盖、加密凭证、回环认证、错误路径及共享读写保护。测试使用临时用户目录和合成凭证。

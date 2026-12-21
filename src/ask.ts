@@ -1,44 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
-import { cliName } from './cli.ts'
 import { runAgentTurn } from './core/agent.ts'
 import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
-import { DEFAULT_CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, type ContextBudget, type TokenUsage } from './core/context.ts'
+import type { ContextBudget, TokenUsage } from './core/context.ts'
 import { createResultProjection } from './core/result-budget.ts'
 import { createToolRegistry } from './core/tools.ts'
 import { replayTurn, type ToolCall, type TurnEvent } from './core/turn.ts'
 import type { AgentMcpTool } from './mcp-agent.ts'
+import type { ModelConfig } from './model-config.ts'
 import { openSessionLog, type SessionEventType } from './session-store.ts'
 import { askUserTool } from './tools/ask-user.ts'
 import { createCommandTool } from './tools/command.ts'
 import { createFileTools } from './tools/files.ts'
 import { createSkillTools, type SkillAccess } from './tools/load-skill.ts'
 import { createResultStore } from './tools/tool-results.ts'
-
-export function modelConfig(env: NodeJS.ProcessEnv) {
-  const model = env.ANTHROPIC_MODEL?.trim()
-  const apiKey = env.ANTHROPIC_API_KEY?.trim()
-  const authToken = env.ANTHROPIC_AUTH_TOKEN?.trim()
-  const credential = authToken || apiKey
-  if (!model || !credential) {
-    return `请设置 ANTHROPIC_MODEL 和 ANTHROPIC_API_KEY（或 ANTHROPIC_AUTH_TOKEN）。离线体验请运行 ${cliName} demo。`
-  }
-  const raw = env.ANTHROPIC_BASE_URL?.trim() || 'https://api.anthropic.com'
-  const url = URL.parse(raw)
-  const local = url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  if (!url || url.username || url.password || url.search || url.hash ||
-      !(url.protocol === 'https:' || (local && url.protocol === 'http:'))) {
-    return 'ANTHROPIC_BASE_URL 需要 HTTPS 服务地址，只有本机回环地址可使用 HTTP。'
-  }
-  const baseURL = url.href.replace(/\/+$/, '').replace(/\/v1$/, '')
-  const window = env.CODELITE_CONTEXT_WINDOW?.trim() ?? String(DEFAULT_CONTEXT_WINDOW)
-  const contextWindow = Number(window)
-  if (!/^\d+$/.test(window) || !Number.isSafeInteger(contextWindow) || contextWindow <= MAX_OUTPUT_TOKENS) {
-    return `CODELITE_CONTEXT_WINDOW 必须是大于 ${MAX_OUTPUT_TOKENS} 的十进制安全整数。`
-  }
-  const autoCompact = env.CODELITE_AUTO_COMPACT?.trim() === '1'
-  return { model, baseURL, contextWindow, autoCompact, ...(authToken ? { authToken } : { apiKey: credential }) }
-}
 
 // 协议声明只用于指导模型组织参数，执行前仍由每个工具自身校验。
 const string = { type: 'string' }
@@ -87,8 +62,6 @@ interface AskOptions {
   onSnip?: (count: number, savedTokens: number) => void
   onSummary?: (message: string) => void
 }
-
-type ModelConfig = Exclude<ReturnType<typeof modelConfig>, string>
 
 export async function createChat(config: ModelConfig, options: AskOptions, save?: { resume?: string }) {
   const root = process.cwd()

@@ -51,7 +51,23 @@ codelite chat
 
 只想问一次，可以直接运行 `codelite ask "这个项目怎么运行测试？"`。`ask` 完成一轮后退出，想连续追问或回答助手的问题，请用 `chat`。
 
-全文搜索需要 [ripgrep](https://github.com/BurntSushi/ripgrep)。在 Windows 中可运行 `winget install --exact --id BurntSushi.ripgrep.MSVC --scope user`，然后在新终端用 `rg --version` 检查安装结果。新终端需要重新设置模型环境变量。
+全文搜索需要 [ripgrep](https://github.com/BurntSushi/ripgrep)。在 Windows 中可运行 `winget install --exact --id BurntSushi.ripgrep.MSVC --scope user`，然后在新终端用 `rg --version` 检查安装结果。
+
+## 让下次启动记住模型
+
+在已设置模型环境变量的终端里运行 `codelite config show`，检查模型、服务、上下文窗口、自动摘要和凭证的来源。查看配置不会联网、解密或显示密钥。服务只显示协议、主机和端口。
+
+| 命令 | 确认后的效果 |
+|---|---|
+| `codelite config save` | 用当前环境和默认值替换用户配置，只保存模型、服务地址、窗口和自动摘要开关。已有的加密凭证也会移除 |
+| `codelite config save --with-credential` | Windows 下同时加密保存当前凭证。下次打开终端可直接运行 `codelite chat` |
+| `codelite config clear` | 删除用户模型配置和其中的凭证，保留当前环境变量、会话、技能和 MCP 配置 |
+
+保存前必须设置 `ANTHROPIC_MODEL`。核对终端提示后输入 `y` 确认，直接回车取消。使用自定义服务时，请在保存前设置 `ANTHROPIC_BASE_URL`。完整地址会明文写入 `~/.code-lite/model.json`，不要把密钥放在路径中。项目里的同名文件不会生效。
+
+**启动时按字段优先使用环境变量，其次是用户配置，最后是默认值。** 保存后新开的 `ask` 和 `chat` 会读取配置。只保存模型设置时，新终端仍需提供凭证。用环境变量提供凭证访问自定义服务时，还须在同一环境中设置服务地址。更换地址或路径后，已保存的凭证不能沿用。
+
+Windows 使用 [DPAPI 的当前用户保护](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope?view=netframework-4.8.1)。同一账户下运行的其他程序也可能解密凭证，请只批准可信命令。其他系统请通过环境变量提供凭证。请勿把真实密钥写入命令参数或项目文件。
 
 ## 让助手了解项目约定
 
@@ -311,7 +327,7 @@ codelite sessions show $sessionId
 | `ANTHROPIC_AUTH_TOKEN` | 使用 Bearer 令牌认证。与 API 密钥同时设置时优先使用令牌 |
 | `ANTHROPIC_BASE_URL` | 默认使用 `https://api.anthropic.com`。自定义地址需可信并支持 Messages 流式协议，仅本机回环地址允许 HTTP |
 | `CODELITE_CONTEXT_WINDOW` | 默认按 128000 个 Token 估算窗口，预留 8192 个用于输出。请按模型能力设置大于 8192 的整数 |
-| `CODELITE_AUTO_COMPACT` | 设为 `1` 启用自动摘要。可用输入预算至少为 20000 个 Token 且新回合开始时占用达到 85% 才会尝试。每次可额外调用一次模型，连续失败 3 次后暂停 |
+| `CODELITE_AUTO_COMPACT` | 设为 `1` 启用自动摘要，`0` 关闭。可用输入预算至少为 20000 个 Token 且新回合开始时占用达到 85% 才会尝试。每次可额外调用一次模型，连续失败 3 次后暂停 |
 
 ## 许可证
 

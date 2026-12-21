@@ -55,6 +55,14 @@ export const commands = {
       return runTerminalChat(flag === '--save' ? {} : id ? { resume: id } : undefined, flags)
     },
   },
+  config: {
+    aliases: ['config'],
+    description: '查看、保存或清除用户模型配置',
+    async run(args: string[]) {
+      const { runConfig } = await import('./model-config.ts')
+      return runConfig(args)
+    },
+  },
   mcp: {
     aliases: ['mcp'],
     description: '管理 MCP 配置，调用工具、读取资源或获取提示词模板',
@@ -85,7 +93,7 @@ export const commands = {
 
 type CommandName = keyof typeof commands
 type ParseResult = CommandName | 'unknown' | 'too-many' | 'missing-prompt' | 'missing-session'
-  | 'invalid-sessions' | 'invalid-skills' | 'invalid-mcp'
+  | 'invalid-sessions' | 'invalid-skills' | 'invalid-mcp' | 'invalid-config'
 
 const aliases = new Map<string, CommandName>()
 for (const name of Object.keys(commands) as CommandName[]) {
@@ -130,6 +138,10 @@ export function parseArgs(args: string[]): ParseResult {
   if (arg === 'chat' && (args[1] === '--resume' || args[1] === '--resume-title')) {
     if (args.length > 3) return 'too-many'
     return args[2]?.trim() ? 'chat' : 'missing-session'
+  }
+  if (arg === 'config') {
+    if (args.length === 1 || (args.length === 2 && ['show', 'save', 'clear'].includes(args[1] ?? ''))) return 'config'
+    return args.length === 3 && args[1] === 'save' && args[2] === '--with-credential' ? 'config' : 'invalid-config'
   }
   if (arg === 'mcp') return parseMcpCommand(args.slice(1)) ? 'mcp' : 'invalid-mcp'
   if (arg === 'skills') return parseSkillCommand(args.slice(1)) ? 'skills' : 'invalid-skills'
@@ -180,6 +192,9 @@ export function formatHelp(): string {
 
 用法
   ${cliName} [选项]
+  ${cliName} config [show]    离线查看模型配置和来源，隐藏凭证
+  ${cliName} config save [--with-credential]    从环境变量保存配置，Windows 可选加密保存凭证
+  ${cliName} config clear     清除已保存的模型配置和凭证
   ${cliName} ask [--instructions] [--skills] [--mcp 名称] "你的问题"
   ${cliName} chat [--instructions] [--skills] [--project-mcp 名称]
   ${cliName} chat --save          在用户目录以明文保存会话

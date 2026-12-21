@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
-import { createChat, modelConfig, runAsk } from './ask.ts'
+import { createChat, runAsk } from './ask.ts'
+import { modelConfig } from './model-config.ts'
 import type { OnlineFlags } from './cli.ts'
 import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
 import { MAX_OUTPUT_TOKENS, type ContextBudget, type TokenUsage } from './core/context.ts'
@@ -178,7 +179,7 @@ async function chatLoop(
 async function runTerminal(
   mode: 'demo' | 'online', prompt?: string, save?: { resume?: string }, flags?: OnlineFlags,
 ): Promise<number> {
-  const config = mode === 'online' ? modelConfig(process.env) : undefined
+  const config = mode === 'online' ? await modelConfig(process.env) : undefined
   if (typeof config === 'string') {
     console.error(config)
     return 1

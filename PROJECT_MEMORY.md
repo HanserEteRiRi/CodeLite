@@ -217,3 +217,9 @@ Node.js 26.15.0 下 npm run check 通过，306 项中 305 项通过、0 项失�
 CodeLite 可从 npm 本地压缩包安装。npm pack 自动编译 src 到 dist，并携带运行依赖。codelite 命令和源码入口共用命令解析与 Agent 循环，工作区仍取进程当前目录。已在 Windows 当前用户下安装 0.1.0，更新源码后需重新打包安装。操作见 README.md 和 [安装日志](docs/changes/2026-12-21-004-cli-install.md)。
 
 Node.js 26.15.0 下 npm run check 通过，307 项中 306 项通过、0 项失败，1 项因 Windows 文件符号链接权限跳过。新增 tests/package.test.ts 验证空缓存离线安装及异地技能发现。
+
+## 2026-12-22 · 第 38 步
+
+config show、save、clear 管理用户目录的 .code-lite/model.json。src/model-config.ts 在 ask 和 chat 启动时解析环境变量、已保存配置及默认值。Windows 可通过 save --with-credential 加密保存凭证并绑定完整服务地址。src/config-store.ts 复用 MCP 的读写保护。已更新本机安装版，未设置真实凭证。详见[变更日志](docs/changes/2026-12-22-001-model-config.md)。
+
+Node.js 26.15.0 下 npm run check 通过，315 项中 313 项通过、0 项失败，非 Windows 用例和文件符号链接权限用例各跳过 1 项。
