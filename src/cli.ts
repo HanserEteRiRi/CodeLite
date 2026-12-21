@@ -1,6 +1,8 @@
 import pkg from '../package.json' with { type: 'json' }
 import { parseMcpCommand, serverNamePattern } from './mcp-config.ts'
 
+export const cliName = import.meta.filename.endsWith('.ts') ? 'node src/main.ts' : 'codelite'
+
 export interface OnlineFlags {
   instructions: boolean
   skills: boolean
@@ -177,30 +179,30 @@ export function formatHelp(): string {
   return `CodeLite · 终端编程助手
 
 用法
-  node src/main.ts [选项]
-  node src/main.ts ask [--instructions] [--skills] [--mcp 名称] "你的问题"
-  node src/main.ts chat [--instructions] [--skills] [--project-mcp 名称]
-  node src/main.ts chat --save          在用户目录以明文保存会话
-  node src/main.ts chat --resume <ID>   从已保存的会话继续，另存为新会话
-  node src/main.ts chat --resume-title "标题"   从唯一匹配的标题继续
-  node src/main.ts sessions [list]
-  node src/main.ts sessions show <ID>      离线查看对话和工具结果
-  node src/main.ts sessions rename <ID> "新标题"
-  node src/main.ts sessions delete <ID>    确认后删除本机会话
-  node src/main.ts skills list             查看技能名称、来源和简介
-  node src/main.ts skills show <名称> [references/文件]   本地查看正文或参考资料
-  node src/main.ts skills add <目录或 SKILL.md> [--name 名称] [--project]
-  node src/main.ts skills remove <名称> [--project]   默认操作用户目录
-  node src/main.ts mcp [list] [--project]           只查看所选范围，默认用户目录
-  node src/main.ts mcp add <名称> [--project] [--env '键=\${VAR}'] -- <程序> [参数...]
-  node src/main.ts mcp add <名称> [--project] [--header '键=\${VAR}'] --url <地址>
-  node src/main.ts mcp remove <名称> [--project]
-  node src/main.ts mcp tools <名称> [--project]     确认后连接服务并列出工具
-  node src/main.ts mcp call <名称> <工具> [JSON对象] [--project]   连接和调用分别确认
-  node src/main.ts mcp resources <名称> [--project]      列出资源名称和 URI
-  node src/main.ts mcp read <名称> <URI> [--project]     确认后读取目录中的一份资源
-  node src/main.ts mcp prompts <名称> [--project]         列出提示词模板和参数
-  node src/main.ts mcp get <名称> <模板名> [JSON对象] [--project]   用字符串参数获取提示词
+  ${cliName} [选项]
+  ${cliName} ask [--instructions] [--skills] [--mcp 名称] "你的问题"
+  ${cliName} chat [--instructions] [--skills] [--project-mcp 名称]
+  ${cliName} chat --save          在用户目录以明文保存会话
+  ${cliName} chat --resume <ID>   从已保存的会话继续，另存为新会话
+  ${cliName} chat --resume-title "标题"   从唯一匹配的标题继续
+  ${cliName} sessions [list]
+  ${cliName} sessions show <ID>      离线查看对话和工具结果
+  ${cliName} sessions rename <ID> "新标题"
+  ${cliName} sessions delete <ID>    确认后删除本机会话
+  ${cliName} skills list             查看技能名称、来源和简介
+  ${cliName} skills show <名称> [references/文件]   本地查看正文或参考资料
+  ${cliName} skills add <目录或 SKILL.md> [--name 名称] [--project]
+  ${cliName} skills remove <名称> [--project]   默认操作用户目录
+  ${cliName} mcp [list] [--project]           只查看所选范围，默认用户目录
+  ${cliName} mcp add <名称> [--project] [--env '键=\${VAR}'] -- <程序> [参数...]
+  ${cliName} mcp add <名称> [--project] [--header '键=\${VAR}'] --url <地址>
+  ${cliName} mcp remove <名称> [--project]
+  ${cliName} mcp tools <名称> [--project]     确认后连接服务并列出工具
+  ${cliName} mcp call <名称> <工具> [JSON对象] [--project]   连接和调用分别确认
+  ${cliName} mcp resources <名称> [--project]      列出资源名称和 URI
+  ${cliName} mcp read <名称> <URI> [--project]     确认后读取目录中的一份资源
+  ${cliName} mcp prompts <名称> [--project]         列出提示词模板和参数
+  ${cliName} mcp get <名称> <模板名> [JSON对象] [--project]   用字符串参数获取提示词
   可用 --protocol stdio 或 --protocol http 显式指定传输。变量只保存引用。
 
 项目指令

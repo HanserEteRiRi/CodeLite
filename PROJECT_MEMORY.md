@@ -211,3 +211,9 @@ Node.js 26.15.0 下 npm run check 通过，300 项中 299 项通过、0 项失�
 chat 的 /skills 显示会话目录、来源和最近一轮的加载状态。src/tools/load-skill.ts 记录本轮成功加载、拒绝或失败，只有加载成功才能申请附件。src/ask.ts 在新问题和 /clear 时重置状态。src/terminal.ts 与 src/skill-commands.ts 本地显示，不重新扫描或请求模型。未启用与空目录单独提示，恢复会话不继承旧的加载状态。
 
 Node.js 26.15.0 下 npm run check 通过，306 项中 305 项通过、0 项失败，1 项因 Windows 文件符号链接权限跳过。
+
+## 2026-12-21 · 第 37 步
+
+CodeLite 可从 npm 本地压缩包安装。npm pack 自动编译 src 到 dist，并携带运行依赖。codelite 命令和源码入口共用命令解析与 Agent 循环，工作区仍取进程当前目录。已在 Windows 当前用户下安装 0.1.0，更新源码后需重新打包安装。操作见 README.md 和 [安装日志](docs/changes/2026-12-21-004-cli-install.md)。
+
+Node.js 26.15.0 下 npm run check 通过，307 项中 306 项通过、0 项失败，1 项因 Windows 文件符号链接权限跳过。新增 tests/package.test.ts 验证空缓存离线安装及异地技能发现。

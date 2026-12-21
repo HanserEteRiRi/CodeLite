@@ -10,19 +10,28 @@ CodeLite 是一款在终端里使用的 AI 编程助手。你可以让它查找�
 git clone https://github.com/HanserEteRiRi/CodeLite.git
 cd CodeLite
 npm ci
-node src/main.ts demo
+$package = npm pack --silent
+if ($LASTEXITCODE -ne 0) { throw "CodeLite 打包失败" }
+npm install --global --offline --ignore-scripts "./$package"
+codelite --version
+codelite demo
 ```
 
 演示会在临时目录里创建一个示例项目。第一次输入 `y`，同意把问候语改成中文。第二次输入 `y`，允许运行示例脚本。看到「你好，CodeLite！」就说明修改和验证都完成了。
 
 演示使用预设回复和真实文件操作，结束时会清理临时目录。你也可以直接回车拒绝操作，看看助手如何处理。
 
+安装完成后，可以在任意目录运行 `codelite`。如果已经拿到可信的安装包，在装有 Node.js 和 npm 的机器上直接执行 `npm install --global --offline --ignore-scripts ./code-lite-0.1.0.tgz` 即可。请按实际版本替换文件名。首次从源码构建时，`npm ci` 可能需要联网。
+
+如果 PowerShell 限制运行脚本，可使用 `npm.cmd` 和 `codelite.cmd`。若找不到命令，请检查 npm 的全局命令目录是否在 PATH 里。Windows 上用 `npm prefix -g` 查看该目录。
+
+更新时，在更新后的源码目录重新执行上面从 `npm ci` 到安装的命令。卸载用 `npm uninstall --global code-lite`，已保存的会话和配置会保留。只想在源码目录试用时，运行 `npm ci` 后直接用 `node src/main.ts demo`。
+
 ## 在自己的项目里使用
 
-先在 CodeLite 目录中保存入口路径，并设置你有权使用的 Anthropic 模型 ID 和 API 密钥。密钥输入时会隐藏。
+在终端中设置你有权使用的 Anthropic 模型 ID 和 API 密钥。密钥输入时会隐藏。
 
 ```powershell
-$codeLite = (Resolve-Path ./src/main.ts).Path
 $env:ANTHROPIC_MODEL = Read-Host "模型 ID"
 $env:ANTHROPIC_API_KEY = Read-Host "API Key" -MaskInput
 ```
@@ -31,7 +40,7 @@ $env:ANTHROPIC_API_KEY = Read-Host "API Key" -MaskInput
 
 ```powershell
 Set-Location "C:\path\to\your-project"
-node $codeLite chat
+codelite chat
 ```
 
 **启动时的当前目录就是工作区。** 确认终端显示的目录和模型服务地址后，每次输入一条任务。可以从这三句话开始。
@@ -40,9 +49,9 @@ node $codeLite chat
 2. 「读一下刚才找到的文件，解释启动流程。」
 3. 「给入口函数补一段中文注释，先让我看差异。」
 
-只想问一次，可以直接运行 `node $codeLite ask "这个项目怎么运行测试？"`。`ask` 完成一轮后退出，想连续追问或回答助手的问题，请用 `chat`。
+只想问一次，可以直接运行 `codelite ask "这个项目怎么运行测试？"`。`ask` 完成一轮后退出，想连续追问或回答助手的问题，请用 `chat`。
 
-全文搜索需要 [ripgrep](https://github.com/BurntSushi/ripgrep)。在 Windows 中可运行 `winget install --exact --id BurntSushi.ripgrep.MSVC --scope user`，然后在新终端用 `rg --version` 检查安装结果。新终端需要重新设置入口路径和模型配置。
+全文搜索需要 [ripgrep](https://github.com/BurntSushi/ripgrep)。在 Windows 中可运行 `winget install --exact --id BurntSushi.ripgrep.MSVC --scope user`，然后在新终端用 `rg --version` 检查安装结果。新终端需要重新设置模型环境变量。
 
 ## 让助手了解项目约定
 
@@ -58,8 +67,8 @@ node $codeLite chat
 管道输入默认跳过项目指令。已确认文件内容时，可在 `ask` 或 `chat` 后紧跟 `--instructions` 直接启用，不再询问。
 
 ```powershell
-node $codeLite ask --instructions "这个项目如何验证修改？"
-node $codeLite chat --instructions --save
+codelite ask --instructions "这个项目如何验证修改？"
+codelite chat --instructions --save
 ```
 
 只读取当前目录的 `AGENTS.md`，不向父目录或子目录查找。文件须为非空的 UTF-8 普通文件，最多 32 KiB，不能使用链接。显式启用时，如果文件缺失或无效，程序会在请求模型前停止。
@@ -82,12 +91,12 @@ description: 检查命令行入口和参数处理
 运行前两条命令可在本机核对技能，不需要 API 密钥。第三条命令让模型根据任务选择技能。
 
 ```powershell
-node $codeLite skills list
-node $codeLite skills show check-entry
-node $codeLite ask --skills "请使用 check-entry 检查入口"
+codelite skills list
+codelite skills show check-entry
+codelite ask --skills "请使用 check-entry 检查入口"
 ```
 
-也可以运行 `node $codeLite chat --skills`，或用 `chat --instructions --skills --save` 同时启用项目约定和会话保存。当前项目和用户主目录下的 `.code-lite/skills/` 都可放置技能，同名时优先使用有效的项目版本。目录名限 1 至 64 个小写英文字母、数字、连字符或下划线，首字符须为字母或数字。
+也可以运行 `codelite chat --skills`，或用 `chat --instructions --skills --save` 同时启用项目约定和会话保存。当前项目和用户主目录下的 `.code-lite/skills/` 都可放置技能，同名时优先使用有效的项目版本。目录名限 1 至 64 个小写英文字母、数字、连字符或下划线，首字符须为字母或数字。
 
 **加上 `--skills` 就表示同意将可用技能的名称和简介发给模型。** 模型请求 `load_skill` 时，核对来源后输入 `y` 才会发送该技能正文，直接回车拒绝。技能无法代替你批准其他工具操作。修改技能后请重新启动会话。
 
@@ -95,7 +104,7 @@ node $codeLite ask --skills "请使用 check-entry 检查入口"
 
 ### 在对话中查看技能状态
 
-用 `node $codeLite chat --skills` 启动对话，输入 `/skills` 查看本次可用的技能和最近一轮的加载结果。例如，批准读取项目里的 `check-entry` 后，可能看到以下内容。
+用 `codelite chat --skills` 启动对话，输入 `/skills` 查看本次可用的技能和最近一轮的加载结果。例如，批准读取项目里的 `check-entry` 后，可能看到以下内容。
 
 ```text
 可用技能 2 项 · 最近一轮已加载 1 项
@@ -105,16 +114,16 @@ node $codeLite ask --skills "请使用 check-entry 检查入口"
 
 「已加载」表示这一轮成功读取过技能正文。若你拒绝了请求，或文件发生变化导致读取失败，会显示「已拒绝」或「加载失败」。同一轮成功加载过的技能仍显示「已加载」。参考资料需要逐份批准。
 
-输入新问题或执行 `/clear` 后，加载状态会重置。恢复会话时也从未加载开始，旧消息中仍可能有之前批准的内容。`/skills` 只查看本次对话的记录，不调用模型，也不读取正文或重新扫描磁盘。要查看磁盘上的最新目录，可以在终端运行 `node $codeLite skills list`。
+输入新问题或执行 `/clear` 后，加载状态会重置。恢复会话时也从未加载开始，旧消息中仍可能有之前批准的内容。`/skills` 只查看本次对话的记录，不调用模型，也不读取正文或重新扫描磁盘。要查看磁盘上的最新目录，可以在终端运行 `codelite skills list`。
 
 ### 安装和卸载本地技能包
 
 假设下载的 `check-entry` 文件夹里有 `SKILL.md` 和 `references/guide.md`。在目标项目中依次运行以下命令，可以安装项目版、离线核对资料，最后按需卸载。
 
 ```powershell
-node $codeLite skills add .\Downloads\check-entry --project
-node $codeLite skills show check-entry references/guide.md
-node $codeLite skills remove check-entry --project
+codelite skills add .\Downloads\check-entry --project
+codelite skills show check-entry references/guide.md
+codelite skills remove check-entry --project
 ```
 
 省略 `--project` 会操作用户主目录，供多个项目共用。安装名默认取文件夹名，可用 `--name check-entry` 指定，须与正文中声明的 `name` 一致。同一位置已有同名目录时会停止。卸载只删除所选位置的包，**包括安装后自行添加的文件**。删除项目版后，同名用户版仍可用。
@@ -128,24 +137,24 @@ MCP 让助手使用外部服务提供的工具、资料和提示词模板。登�
 下面把一个本地程序登记到当前项目，再查看配置和工具列表。把 `server.js` 换成你信任的 MCP 服务入口。`--` 之后的内容全部作为程序名和参数保存。
 
 ```powershell
-node $codeLite mcp add docs --project -- node ./server.js
-node $codeLite mcp list --project
-node $codeLite mcp tools docs --project
+codelite mcp add docs --project -- node ./server.js
+codelite mcp list --project
+codelite mcp tools docs --project
 ```
 
 `mcp list` 只看配置。`mcp tools` 会显示程序的实际路径、完整参数、工作目录和额外环境变量映射。检查无误后输入 `y` 启动一次，直接回车取消。**即使只看工具名称，服务程序也会以你的系统权限运行。** 请先检查脚本内容，尤其是从其他项目取得的配置。相对脚本路径以当前工作目录为准。
 
-连接成功后，终端显示协商的协议版本、工具数量和名称，随后关闭连接。握手和读取列表合计限时 10 秒。服务入口可用 PATH 中的程序名或可执行文件绝对路径。Windows 可直接用 `node` 加脚本路径。要移除这条配置，运行 `node $codeLite mcp remove docs --project`。
+连接成功后，终端显示协商的协议版本、工具数量和名称，随后关闭连接。握手和读取列表合计限时 10 秒。服务入口可用 PATH 中的程序名或可执行文件绝对路径。Windows 可直接用 `node` 加脚本路径。要移除这条配置，运行 `codelite mcp remove docs --project`。
 
 省略 `--project` 可管理用户主目录中的配置。下面用 HTTPS 登记一个用户级服务。将示例地址换成你信任的 Streamable HTTP 端点，提前在当前环境中设置 `DOCS_TOKEN`，再执行以下命令。
 
 ```powershell
-node $codeLite mcp add docs --url https://example.com/mcp --header 'Authorization=Bearer ${DOCS_TOKEN}'
-node $codeLite mcp list
-node $codeLite mcp tools docs
+codelite mcp add docs --url https://example.com/mcp --header 'Authorization=Bearer ${DOCS_TOKEN}'
+codelite mcp list
+codelite mcp tools docs
 ```
 
-连接前检查终端显示的完整地址、请求头和变量名。**输入 `y` 后，目标服务将收到所列变量的实际值。** 若服务提供 `find` 工具，可用 `node $codeLite mcp call docs find '{"query":"会话恢复"}'` 手动查询，或用 `node $codeLite ask --mcp docs "查一下如何恢复会话"` 交给模型选择。调用前还会单独显示参数并请你确认。
+连接前检查终端显示的完整地址、请求头和变量名。**输入 `y` 后，目标服务将收到所列变量的实际值。** 若服务提供 `find` 工具，可用 `codelite mcp call docs find '{"query":"会话恢复"}'` 手动查询，或用 `codelite ask --mcp docs "查一下如何恢复会话"` 交给模型选择。调用前还会单独显示参数并请你确认。
 
 - 增删前核对范围、名称和传输方式。输入 `y` 确认，回车取消。每次只查看或修改所选目录下的 `.code-lite/mcp.json`，同一文件内不覆盖同名项。
 - 本地程序使用 `stdio`，可加 `--env 'API_KEY=${DOCS_TOKEN}'`。地址使用 `http` 传输，远程地址要求 HTTPS，仅本机回环地址可用明文 HTTP。地址不能包含账号、密码、查询参数或片段。
@@ -157,7 +166,7 @@ node $codeLite mcp tools docs
 假设项目里的 `docs` 服务提供了 `docs.find`，接受字符串参数 `query`。用 PowerShell 7 运行以下命令。
 
 ```powershell
-node $codeLite mcp call docs docs.find '{"query":"会话恢复"}' --project
+codelite mcp call docs docs.find '{"query":"会话恢复"}' --project
 ```
 
 1. 核对本地程序和目录，或远程地址和请求头。输入 `y` 让 CodeLite 连接服务并获取工具定义。
@@ -173,8 +182,8 @@ node $codeLite mcp call docs docs.find '{"query":"会话恢复"}' --project
 假设项目服务 `docs` 提供入门手册。先列出目录，再把第二条命令中的 URI 换成目录里显示的资源标识。用户级服务省略 `--project`。
 
 ```powershell
-node $codeLite mcp resources docs --project
-node $codeLite mcp read docs 'docs://guide/start' --project
+codelite mcp resources docs --project
+codelite mcp read docs 'docs://guide/start' --project
 ```
 
 第一条命令只列出资源名称和 URI。第二条命令重新连接并核对目录，显示服务、资源名称和 URI。再次输入 `y` 后，CodeLite 才会向该服务请求正文。手动读取只在终端显示文本，过长会截断，二进制内容只显示省略数量。即使 URI 以 `file:` 开头，CodeLite 也只将它交给服务处理。请勿将带有密钥的 URI 粘贴到命令行。
@@ -184,8 +193,8 @@ node $codeLite mcp read docs 'docs://guide/start' --project
 提示词模板能让你复用一套提问方式。假设项目服务 `docs` 提供代码审查模板 `review`，它接受一个名为 `file` 的参数。先查目录，再按照目录中列出的模板名称和参数填写第二条命令。
 
 ```powershell
-node $codeLite mcp prompts docs --project
-node $codeLite mcp get docs review '{"file":"src/main.ts"}' --project
+codelite mcp prompts docs --project
+codelite mcp get docs review '{"file":"src/main.ts"}' --project
 ```
 
 第一条命令会显示模板说明和必填、可选参数。第二条命令会重新核对目录，显示即将发给服务的参数。确认后，服务根据参数生成提示词。**手动获取只在终端显示模板，不会启动代码审查，也不会把模板发给模型。** 示例中的 `src/main.ts` 是发给服务的字符串，CodeLite 不会因此上传文件内容。
@@ -197,8 +206,8 @@ node $codeLite mcp get docs review '{"file":"src/main.ts"}' --project
 如果已在当前项目登记了 `docs`，可以直接用自然语言提问。
 
 ```powershell
-node $codeLite ask --project-mcp docs "查一下文档里如何恢复会话，并总结操作步骤"
-node $codeLite chat --project-mcp docs
+codelite ask --project-mcp docs "查一下文档里如何恢复会话，并总结操作步骤"
+codelite chat --project-mcp docs
 ```
 
 选择用户主目录下的服务时用 `--mcp 名称`。两种选项都紧跟在 `ask` 或 `chat` 后，可以组合选择多个不同名的服务。**不加选项就不会连接 MCP 服务。**
@@ -223,7 +232,7 @@ MCP 服务 · 已连接 1/2 · 本次对话记录，未探测远端
 
 数量按本次连接时实际注册的工具和过滤后的目录统计。已断开的服务保留原来的数量，方便排查。某个目录获取失败时会单独标明。HTTP 状态依据最近的通信记录，不能保证服务此刻仍在线。
 
-`/mcp` 只查本次对话的内存记录，不调用模型、不重新连接，也不探测远端。`/clear` 后仍可查看。要检查已经登记的配置，请在终端运行 `node $codeLite mcp list`，项目配置加 `--project`。
+`/mcp` 只查本次对话的内存记录，不调用模型、不重新连接，也不探测远端。`/clear` 后仍可查看。要检查已经登记的配置，请在终端运行 `codelite mcp list`，项目配置加 `--project`。
 
 ## 对话命令
 
@@ -239,42 +248,42 @@ MCP 服务 · 已连接 1/2 · 本次对话记录，未探测远端
 | `/exit` | 退出会话 |
 | Ctrl+C | 中断当前操作并退出 |
 
-在 CodeLite 目录运行 `node src/main.ts --help` 可查看全部启动命令。
+运行 `codelite --help` 可查看全部启动命令。
 
 ### 退出后接着聊
 
-普通 `chat` 退出后无法恢复。想分几次完成任务，可以运行 `node $codeLite chat --save`，对话中输入 `/rename 入口重构`。下次回到同一个项目目录，用相同的模型和服务地址继续。
+普通 `chat` 退出后无法恢复。想分几次完成任务，可以运行 `codelite chat --save`，对话中输入 `/rename 入口重构`。下次回到同一个项目目录，用相同的模型和服务地址继续。
 
 ```powershell
-node $codeLite sessions
-node $codeLite chat --resume-title "入口重构"
+codelite sessions
+codelite chat --resume-title "入口重构"
 ```
 
 列表按最近一次日志更新时间排序，显示当前目录下各个模型的会话。默认标题取自当前上下文的首条提问，最多显示 60 个字符。分享终端画面前请留意标题中的私人信息。如果有多个同名会话，从列表复制完整 ID 再恢复。
 
 ```powershell
 $sessionId = Read-Host "上次的会话 ID"
-node $codeLite chat --resume $sessionId
+codelite chat --resume $sessionId
 ```
 
 恢复会保留原会话，并生成一个新 ID。新分支使用默认标题，可以用 `/rename` 单独命名。程序只恢复已完成的对话或助手正在等待你回答的问题，旧操作不会自动重试，审批和临时文件不会继承。若提示上次记录中断，请先检查实际文件。
 
 ### 管理本机会话
 
-查看、改名和删除都不需要 API 密钥。运行 `node $codeLite sessions` 查找完整 ID，退出要管理的会话后，按需选择下面的命令。
+查看、改名和删除都不需要 API 密钥。运行 `codelite sessions` 查找完整 ID，退出要管理的会话后，按需选择下面的命令。
 
 | 命令 | 用途 |
 |---|---|
-| `node $codeLite sessions show <ID>` | 离线查看已保存的对话、工具调用和结果 |
-| `node $codeLite sessions rename <ID> "新标题"` | 修改标题，不改动对话内容 |
-| `node $codeLite sessions delete <ID>` | 核对标题和 ID，输入 `y` 确认永久删除该日志和标题，直接回车取消 |
+| `codelite sessions show <ID>` | 离线查看已保存的对话、工具调用和结果 |
+| `codelite sessions rename <ID> "新标题"` | 修改标题，不改动对话内容 |
+| `codelite sessions delete <ID>` | 核对标题和 ID，输入 `y` 确认永久删除该日志和标题，直接回车取消 |
 
 想确认上次改过什么，可以先查看记录，再决定是否继续对话。
 
 ```powershell
-node $codeLite sessions
+codelite sessions
 $sessionId = Read-Host "要查看的完整会话 ID"
-node $codeLite sessions show $sessionId
+codelite sessions show $sessionId
 ```
 
 `sessions show` 只读取本机日志，不创建新会话、不调用模型、不重新运行工具。它能显示这份日志中摘要、裁剪和 `/clear` 之前保存的内容。分支只继承创建时保留的上下文。大结果可能只有预览，失败或取消的回合只显示已记录的状态和原因。旧日志中的“未成功”无法区分失败、拒绝和取消。看到“结果未知”时，先核对实际文件。

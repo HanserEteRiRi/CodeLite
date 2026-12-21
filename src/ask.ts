@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type Anthropic from '@anthropic-ai/sdk'
+import { cliName } from './cli.ts'
 import { runAgentTurn } from './core/agent.ts'
 import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
 import { DEFAULT_CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, type ContextBudget, type TokenUsage } from './core/context.ts'
@@ -20,7 +21,7 @@ export function modelConfig(env: NodeJS.ProcessEnv) {
   const authToken = env.ANTHROPIC_AUTH_TOKEN?.trim()
   const credential = authToken || apiKey
   if (!model || !credential) {
-    return '请设置 ANTHROPIC_MODEL 和 ANTHROPIC_API_KEY（或 ANTHROPIC_AUTH_TOKEN）。离线体验请运行 node src/main.ts demo。'
+    return `请设置 ANTHROPIC_MODEL 和 ANTHROPIC_API_KEY（或 ANTHROPIC_AUTH_TOKEN）。离线体验请运行 ${cliName} demo。`
   }
   const raw = env.ANTHROPIC_BASE_URL?.trim() || 'https://api.anthropic.com'
   const url = URL.parse(raw)

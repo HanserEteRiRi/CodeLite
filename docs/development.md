@@ -412,3 +412,13 @@ Agent 只需要知道工具名称、说明和参数规则。传输层负责把�
 4. 输入 `/skills` 后，终端在发送模型请求前直接调用 `chat.skillStatus()`。[状态展示](../src/skill-commands.ts)只用名称、来源、加载状态和跳过数量。查询不会触发文件读取、创建新的 Agent 回合或写入会话日志。
 
 运行 `node --test --test-name-pattern="/skills|技能状态|同一轮内" tests/ask.test.ts tests/skills.test.ts` 验证加载、拒绝、文件变化、同名优先、历史隔离和重置。
+
+## 第 37 步 · 从安装包启动 CodeLite
+
+开发时仍可直接运行 `node src/main.ts demo`。安装版使用同一套命令解析和 Agent 循环。安装位置只决定从哪里加载程序，工作区由启动命令时的当前目录决定。
+
+1. `npm run build` 按 [构建配置](../tsconfig.build.json) 编译 src。TypeScript 的 [rewriteRelativeImportExtensions](https://www.typescriptlang.org/tsconfig/rewriteRelativeImportExtensions.html) 将相对导入中的 `.ts` 改为 `.js`，动态加载的命令也能独立运行。编译失败时不输出新文件。
+2. `npm pack` 通过 [prepack](https://docs.npmjs.com/cli/v11/using-npm/scripts/) 先运行构建。[package.json](../package.json) 使用 [npm 的 files、bundleDependencies 和 bin](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/) 控制项目文件、随包运行依赖和命令入口。保留 `private` 防止误发布。安装时无需执行构建脚本。
+3. 例如在目标项目运行 `codelite skills list`，npm 生成的启动器执行 `dist/main.js`。[命令解析](../src/cli.ts) 分派到[技能命令](../src/skill-commands.ts)，后者按 `process.cwd()` 和用户主目录发现技能，只在终端显示目录信息。
+
+运行 `node --test tests/package.test.ts` 可验证实际压缩包。测试将项目模块清单与 src 对照，使用临时缓存和安装目录离线安装，再从带有自建技能的外部工作区调用入口。删除或改名源码后，若清单提示多余模块，检查 dist 中是否有上次编译留下的同名产物。安装及更新步骤见 [README](../README.md)。
