@@ -1,9 +1,14 @@
 import OpenAI from 'openai'
 import { readTokenUsage, type TokenUsage } from './core/context.ts'
 import type { ConnectionOptions, ModelSession, ProbeResult, SessionInput } from './model-provider.ts'
-import { createModelSession } from './model-session.ts'
+import { createModelSession, type Blocks } from './model-session.ts'
+import { openAIInput, openAITools } from './openai-history.ts'
+import { functionStream } from './openai-stream.ts'
 
-type TextMessage = { role: 'user' | 'assistant', content: string }
+interface ToolCatalog {
+  tools: OpenAI.Responses.FunctionTool[]
+  names: Map<string, string>
+}
 
 function createClient(config: ConnectionOptions) {
   if (!('apiKey' in config) || !config.apiKey) throw new Error('缺少 OpenAI API Key')
@@ -33,18 +38,21 @@ function diagnostic(error: unknown, timedOut: boolean) {
   return '模型回复不完整或格式无效'
 }
 
-async function receive(client: OpenAI, model: string, input: TextMessage[], maxTokens: number,
-  signal: AbortSignal, instructions?: string, onText?: (chunk: string) => void) {
+async function receive(client: OpenAI, model: string, input: OpenAI.Responses.ResponseInput, maxTokens: number,
+  signal: AbortSignal, instructions?: string, onText?: (chunk: string) => void, catalog?: ToolCatalog) {
   signal.throwIfAborted()
   const stream = await client.responses.create({
     model, input, ...(instructions !== undefined && { instructions }),
+    ...(catalog && { tools: catalog.tools, include: ['reasoning.encrypted_content' as const] }),
     max_output_tokens: maxTokens, stream: true, store: false,
   }, { signal })
   let shown = ''
-  let completed: { text: string, usage: TokenUsage | undefined } | undefined
+  const functions = functionStream()
+  let completed: (ReturnType<typeof functions.finish> & { usage: TokenUsage | undefined }) | undefined
   for await (const event of stream) {
     signal.throwIfAborted()
     if (completed) throw new Error('结束后仍有事件')
+    functions.observe(event)
     switch (event.type) {
       case 'response.output_text.delta':
       case 'response.refusal.delta':
@@ -61,28 +69,16 @@ async function receive(client: OpenAI, model: string, input: TextMessage[], maxT
       case 'response.completed': {
         const { status, output, usage } = event.response
         if (status !== 'completed' || !Array.isArray(output)) throw new Error('结束状态无效')
-        let text = ''
-        for (const item of output) {
-          if (item.type === 'reasoning') continue
-          if (item.type !== 'message' || item.role !== 'assistant' || item.status !== 'completed' ||
-              !Array.isArray(item.content)) throw new Error('不支持的输出')
-          for (const part of item.content) {
-            const value = part.type === 'output_text' ? part.text :
-              part.type === 'refusal' && onText ? part.refusal : undefined
-            if (typeof value !== 'string') throw new Error('非文本回复')
-            text += value
-          }
-        }
-        // 终端可以提前显示增量，但只有完整且一致的最终文本才可进入下一轮。
-        if (!text.trim() || (shown && text !== shown)) throw new Error('回复内容不一致')
-        completed = { text, usage: readTokenUsage(usage) }
+        const result = functions.finish(output, catalog?.names, !!onText)
+        if (shown && result.text !== shown) throw new Error('回复内容不一致')
+        completed = { ...result, usage: readTokenUsage(usage) }
         break
       }
     }
   }
   signal.throwIfAborted()
   if (!completed) throw new Error('缺少结束事件')
-  if (!shown) onText?.(completed.text)
+  if (!shown && completed.text) onText?.(completed.text)
   return completed
 }
 
@@ -90,7 +86,7 @@ export async function probeOpenAI(
   config: ConnectionOptions, prompt: string, maxTokens: number, signal: AbortSignal,
 ): Promise<ProbeResult> {
   try {
-    const input: TextMessage[] = [{ role: 'user', content: prompt }]
+    const input: OpenAI.Responses.ResponseInput = [{ role: 'user', content: prompt }]
     const { usage } = await receive(createClient(config), config.model, input, maxTokens, signal)
     return { ok: true, capped: false, usage }
   } catch (error) {
@@ -101,15 +97,25 @@ export async function probeOpenAI(
 
 export function createOpenAISession(input: SessionInput, restored?: unknown): ModelSession {
   const client = createClient(input)
-  return createModelSession({ ...input, tools: [] }, {
+  const tools = openAITools(input.tools)
+  const names = new Map(tools.map((tool, index) => [tool.name, input.tools[index]!.name]))
+  if (names.size !== tools.length) throw new Error('OpenAI 工具名称冲突')
+  // batches 在每次 startTurn 时重新创建。原生项只用于本轮续传，不进入存档或下一轮。
+  const turns = new WeakMap<Map<string, Blocks>, Map<Blocks, OpenAI.Responses.ResponseInput>>()
+  return createModelSession({ ...input, tools }, {
     diagnostic,
     async request({ system, messages, maxTokens, signal, turn }) {
-      const history = messages.map(({ role, content }) => {
-        if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') throw new Error('只支持文本对话')
-        return { role, content }
-      })
-      const { text, usage } = await receive(client, input.model, history, maxTokens, signal, system, turn?.onText)
-      return { result: { type: 'final', text }, usage }
+      const active = (turn && turns.get(turn.batches)) ?? new Map<Blocks, OpenAI.Responses.ResponseInput>()
+      const history = openAIInput(messages, active)
+      const { text, calls, blocks, native, usage } = await receive(
+        client, input.model, history, maxTokens, signal, system, turn?.onText, turn && { tools, names },
+      )
+      if (!calls.length) return { result: { type: 'final', text }, usage }
+      if (!turn || calls.some(call => turn.batches.has(call.id))) throw new Error('调用 ID 重复或不允许调用')
+      for (const call of calls) turn.batches.set(call.id, blocks)
+      active.set(blocks, native)
+      turns.set(turn.batches, active)
+      return { result: { type: 'tools', calls }, usage }
     },
   }, restored)
 }

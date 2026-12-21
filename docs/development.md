@@ -474,6 +474,13 @@ Agent 只需要知道工具名称、说明和参数规则。传输层负责把�
 - 例如用户先问「什么是闭包」，再问「举例」。第二次请求的 input 包含第一问、第一答和第二问。文本增量直接交给终端，结束时核对完整正文并读取用量，Agent 成功结束回合后才提交历史。取消、断流或输出不一致都会丢弃本轮试算。摘要沿用相同的传输逻辑，但不会向终端展示片段。
 - `node --test tests/openai.test.ts tests/model-connection.test.ts tests/model-config.test.ts tests/model-setup.test.ts` 通过回环服务和临时用户目录验证协议、错误处理、恢复及凭证隔离。完整检查见 `npm run check`。
 
-### 下一步 · OpenAI 工具调用
+## 第 43 步 · OpenAI 工具调用
 
-第 43 步将工具定义转为 Function Calling 请求，校验完整参数与 call_id，通过既有审批和执行链路产生 function_call_output，再验证多轮配对与恢复。当前 OpenAI 会话不注册本地工具，也不启动技能或 MCP。真实服务联调单独进行。
+[OpenAI 适配器](../src/openai.ts)按照[函数调用指南](https://developers.openai.com/api/docs/guides/function-calling)接入原有 [Agent 循环](../src/core/agent.ts)。检测和摘要仍只请求文本。
+
+1. [历史转换](../src/openai-history.ts)将注册表中的工具描述映射为 function。显式使用 `strict: false` 保留可选参数，工具实现继续校验业务字段。较长的 MCP 名称使用稳定的短名，执行前查表还原，禁止名称冲突。
+2. [流式校验](../src/openai-stream.ts)按 output_index 和条目 id 收集参数，核对参数结束事件、输出条目和最终响应。仅接受已声明工具及 JSON 对象参数，整批确认完成才产生工具请求。重复的 call_id 在本回合内无效。
+3. 例如模型申请读取 README.md。终端先展示文件路径，用户批准后执行 read_file。下一次请求带上该批完整的模型输出和同一 call_id 的 function_call_output。拒绝或失败时返回带标记的说明。模型可以继续申请工具或给出最终答案。
+4. 遵循[推理项续传说明](https://developers.openai.com/api/docs/guides/reasoning)，本轮继续请求时保留模型返回的原生项和加密推理内容。[共享会话](../src/model-session.ts)只归档可见文本、工具调用和结果。恢复时重建配对，旧调用不会重新执行，权限也不会延续。
+
+运行 `node --test tests/openai-history.test.ts tests/openai.test.ts` 可离线验证请求、审批、连续执行、异常中断和跨进程恢复。真实服务联调需在本机另行配置有效凭证。

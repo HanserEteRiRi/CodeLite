@@ -29,7 +29,7 @@ codelite demo
 
 ## 在自己的项目里使用
 
-默认使用 **Anthropic Messages**，支持文件、命令、技能和 MCP 工具。**OpenAI Responses** 目前支持单次问答、多轮文本对话、项目指令、摘要和会话恢复。使用 OpenAI 时，请把要讨论的代码贴到问题里，助手暂时无法主动读取或修改文件。
+默认使用 **Anthropic Messages**，也可切换到 **OpenAI Responses**。两种协议都能在 `ask` 和 `chat` 中使用文件、搜索和命令工具，支持项目指令、按需启用技能与 MCP、对话摘要和会话恢复。
 
 ### 使用 OpenAI
 
@@ -40,11 +40,15 @@ $env:CODELITE_PROVIDER = "openai"
 codelite config setup
 codelite config show
 codelite config test
-codelite ask "用一段示例解释 TypeScript 的判别联合"
+codelite ask "请读取 README.md，总结安装步骤"
 codelite chat
 ```
 
 `config test` 需要确认，测试和问答都可能产生费用。新开终端后请重新执行第一行来选择 OpenAI。切回 Anthropic 可运行 `$env:CODELITE_PROVIDER = "anthropic"`。
+
+在含有 `README.md` 的项目目录运行上面的提问。如果模型申请读取文件，终端会显示工具名和路径。输入 `y` 后才读取并将结果发给模型，直接回车会返回拒绝信息。修改文件会先显示差异，运行命令会单独询问。一次提问可能包含多次模型请求和审批。
+
+请选择支持 Responses API 流式函数调用的模型和服务。`config test` 只检测短文本回复，无法验证工具调用。若工具参数传输中断或前后不一致，CodeLite 会停止这一批调用。已经执行的早期操作仍然生效。
 
 如果未保存凭证，请用 `$env:OPENAI_API_KEY = Read-Host "API Key" -MaskInput` 在当前终端提供。也可以跳过向导，同时设置 `OPENAI_MODEL`。自定义服务需支持流式 Responses API，并设置 `OPENAI_BASE_URL`，可带末尾的 `/v1`，无需填写 `/responses`。对话历史由 CodeLite 管理，每轮都会发送当前上下文。选择 `--save` 会在本机明文保存。
 

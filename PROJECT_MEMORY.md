@@ -247,3 +247,9 @@ Node.js 26.15.0 下 npm run check 通过，343 项中 341 项通过、0 项失�
 CODELITE_PROVIDER=openai 启用 OpenAI Responses，默认仍为 anthropic。src/openai.ts 处理检测和文本流，src/model-session.ts 复用预算、摘要、裁剪和恢复。独立 openai.json 与 OPENAI_*，Windows 凭证按协议和地址隔离。本机安装版已更新。详见[变更日志](docs/changes/2026-12-22-005-openai-responses.md)。
 
 Node.js 26.15.0 下 npm run check 通过，361 项中 359 项通过、0 项失败，非 Windows 和符号链接权限用例各跳过 1 项。回环服务验证成功，未连接真实模型。下一步接入 OpenAI Function Calling、审批、结果配对和历史恢复。
+
+## 2026-12-22 · 第 43 步
+
+OpenAI Responses 已接入原有工具注册与审批循环。src/openai-stream.ts 校验流式参数、调用及完成状态，src/openai-history.ts 转换工具定义和存档，src/openai.ts 仅在当前回合随工具结果续传原生推理项。检测与摘要不发工具。详见[变更日志](docs/changes/2026-12-22-006-openai-function-calling.md)。
+
+Node.js 26.15.0 下 npm run check 通过，374 项中 372 项通过、0 项失败，非 Windows 和符号链接权限用例各跳过 1 项。本机安装版已更新，回环服务验证工具执行和结果配对。尚未使用真实服务，下一步可用独立的本机配置开展小范围联调。

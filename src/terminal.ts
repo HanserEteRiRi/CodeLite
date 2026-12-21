@@ -256,10 +256,6 @@ async function runTerminal(
   try {
     if (config) {
       display(`CodeLite · ${config.provider.label} · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
-      if (config.provider.textOnly && (flags?.skills || flags?.mcp?.length)) {
-        console.error('当前模型协议仅支持文本对话，暂不支持 --skills、--mcp 或 --project-mcp。')
-        return 1
-      }
       const instructions = flags?.instructions
       let projectInstructions: string | undefined
       // 自动发现仅限交互终端，避免把管道里的任务或工具审批当成发送许可。
@@ -281,8 +277,7 @@ async function runTerminal(
         } else if (content) display('已跳过 AGENTS.md。')
         if (signal.aborted) return 130
       }
-      display(config.provider.textOnly ? '当前仅支持文本对话，不执行工具。' :
-        '大型工具结果会临时保存到本机，清空会话或正常退出时清理。')
+      display('大型工具结果会临时保存到本机，清空会话或正常退出时清理。')
       let streaming = false
       let usage: TokenUsage | undefined
       const options: Parameters<typeof createChat>[1] = {

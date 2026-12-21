@@ -11,8 +11,8 @@ import { snipNotice } from './system-prompt.ts'
 import { selectSnip } from './snip.ts'
 import { applySummary, planSummary, projectHistory } from './summary.ts'
 
-type SessionOptions = Omit<SessionInput, 'tools'> & { tools: Anthropic.Tool[] }
-// 沿用既有存档的消息结构。纯文本协议只接受字符串，原生内容块仅用于支持工具的适配器。
+// 工具声明仅用于估算请求大小，实际格式由适配器决定。历史沿用原有存档的内容块结构。
+type SessionOptions = Omit<SessionInput, 'tools'> & { tools: readonly unknown[] }
 export type Blocks = Anthropic.ContentBlockParam[]
 
 interface SessionDriver {
@@ -64,7 +64,7 @@ function checkpoint(value: unknown) {
 }
 
 function planSnip(
-  request: { system: string, tools: Anthropic.Tool[], messages: Anthropic.MessageParam[] },
+  request: { system: string, tools: readonly unknown[], messages: Anthropic.MessageParam[] },
   budget: ContextBudget,
   protectedFrom: number,
   boundary: number,
@@ -183,9 +183,6 @@ async function summarize(
 
 export function createModelSession(options: SessionOptions, driver: SessionDriver, restored?: unknown): ModelSession {
   let history: History = restored === undefined ? emptyHistory() : { ...checkpoint(restored), calibration: undefined }
-  if (!options.tools.length && history.messages.some(message => typeof message.content !== 'string')) {
-    throw new Error('文本会话包含非文本历史')
-  }
   const automatic = { failures: 0 }
   return {
     startTurn: () => modelForTurn(driver, options, history, automatic),

@@ -45,7 +45,6 @@ export interface ModelProvider {
   readonly id: string
   readonly label: string
   readonly probeTokens: number
-  readonly textOnly?: boolean
   probe(config: ConnectionOptions, prompt: string, signal: AbortSignal): Promise<ProbeResult>
   createSession(input: SessionInput, restored?: unknown): Promise<ModelSession>
 }
@@ -69,7 +68,6 @@ export const openaiProvider: ModelProvider = {
   id: 'openai',
   label: 'OpenAI Responses',
   probeTokens: 64,
-  textOnly: true,
   async probe(config, prompt, signal) {
     const { probeOpenAI } = await import('./openai.ts')
     return probeOpenAI(config, prompt, this.probeTokens, signal)

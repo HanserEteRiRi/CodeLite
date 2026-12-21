@@ -227,7 +227,7 @@ export function formatHelp(): string {
   可用 --protocol stdio 或 --protocol http 显式指定传输。变量只保存引用。
 
 模型协议
-  CODELITE_PROVIDER 默认为 anthropic。设为 openai 使用 OpenAI Responses，目前仅支持文本对话。
+  CODELITE_PROVIDER 默认为 anthropic。设为 openai 使用 OpenAI Responses，支持多轮对话与工具审批。
   config 只管理所选协议的配置。OpenAI 可用 OPENAI_MODEL、OPENAI_API_KEY 和 OPENAI_BASE_URL。
 
 项目指令
