@@ -1,6 +1,6 @@
 import { DEFAULT_CONTEXT_WINDOW } from './core/context.ts'
 import {
-  checkModel, ConfigError, defaultURL, normalizeURL, parseCompact, parseWindow,
+  anthropicSettings, checkModel, ConfigError, type Profile, normalizeURL, parseCompact, parseWindow,
   type Credential, type Saved,
 } from './model-settings.ts'
 
@@ -14,7 +14,8 @@ export interface SavePlan {
   credential?: Credential
 }
 
-export async function collectSetup(saved: Saved | undefined, io: SetupIO, windows: boolean): Promise<SavePlan | undefined> {
+export async function collectSetup(saved: Saved | undefined, io: SetupIO, windows: boolean,
+  profile: Profile = anthropicSettings): Promise<SavePlan | undefined> {
   async function field<T>(prompt: string, parse: (text: string) => T, fallback = '', secret = false) {
     const label = fallback ? `${prompt} [${fallback}] ` : prompt + ' '
     while (true) {
@@ -31,13 +32,14 @@ export async function collectSetup(saved: Saved | undefined, io: SetupIO, window
 
   io.write('模型配置向导 · 回车采用方括号内的值，Ctrl+C 取消。此过程不连接模型。')
   io.write('仅在隐藏输入提示下输入凭证。模型和完整服务地址会明文保存。')
-  const model = await field('模型 ID', checkModel, saved?.model)
+  const { defaultURL } = profile
+  const model = await field('模型 ID', value => checkModel(value, profile), saved?.model)
   if (model === undefined) return
 
   // 不回显已有路径，也不让磁盘中的自定义地址默认接收新输入的密钥。
   const custom = saved && saved.baseURL !== defaultURL
   if (custom) io.write(`原服务为 ${new URL(saved.baseURL).origin}，请重新输入完整地址（含路径）。`)
-  const baseURL = await field('服务地址', normalizeURL, custom ? '' : defaultURL)
+  const baseURL = await field('服务地址', value => normalizeURL(value, profile), custom ? '' : defaultURL)
   if (baseURL === undefined) return
   const contextWindow = await field('上下文窗口（Token）', parseWindow, String(saved?.contextWindow ?? DEFAULT_CONTEXT_WINDOW))
   if (contextWindow === undefined) return
@@ -51,9 +53,13 @@ export async function collectSetup(saved: Saved | undefined, io: SetupIO, window
   let status = existing ? '移除原凭证' : '不保存凭证'
   if (windows) {
     if (existing && !keep) io.write('服务地址已改变，原凭证不能沿用。')
-    const choices = '1 API Key，2 Bearer 令牌，3 不保存凭证' + (keep ? '，4 保留原凭证' : '')
+    const options = new Map([['1', 'API Key']])
+    if (profile.id === 'anthropic') options.set('2', 'Bearer 令牌')
+    options.set('3', '不保存凭证')
+    if (keep) options.set('4', '保留原凭证')
+    const choices = Array.from(options, ([id, name]) => `${id} ${name}`).join('，')
     const choice = await field(`凭证（${choices}）`, value => {
-      if (!['1', '2', '3'].includes(value) && !(value === '4' && keep)) throw new ConfigError('请选择列表中的编号。')
+      if (!options.has(value)) throw new ConfigError('请选择列表中的编号。')
       return value
     }, keep ? '4' : '1')
     if (choice === undefined) return
@@ -84,6 +90,6 @@ export async function collectSetup(saved: Saved | undefined, io: SetupIO, window
   io.write(`模型  ${model} · 服务  ${new URL(baseURL).origin}（省略路径）`)
   io.write(`上下文窗口  ${contextWindow} · 自动摘要  ${autoCompact ? '开启' : '关闭'} · ${status}`)
   io.write('启动时环境变量优先，可用 config show 核对生效来源。')
-  const answer = await io.ask('确认保存至 ~/.code-lite/model.json 并替换原配置？ [y/N] ')
+  const answer = await io.ask(`确认保存至 ~/.code-lite/${profile.file} 并替换原配置？ [y/N] `)
   if (answer && /^(y|yes)$/i.test(answer.trim())) return plan
 }

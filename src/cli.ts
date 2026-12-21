@@ -36,7 +36,7 @@ export const commands = {
   },
   ask: {
     aliases: ['ask'],
-    description: '向配置的 Anthropic 模型发送一轮任务',
+    description: '向配置的模型发送一轮任务',
     async run([prompt = '']: string[], flags: OnlineFlags) {
       const { runTerminalAsk } = await import('./terminal.ts')
       return runTerminalAsk(prompt, flags)
@@ -44,7 +44,7 @@ export const commands = {
   },
   chat: {
     aliases: ['chat'],
-    description: '与配置的 Anthropic 模型连续对话，输入 /help 查看会话命令',
+    description: '与配置的模型连续对话，输入 /help 查看会话命令',
     async run([flag, id]: string[], flags: OnlineFlags) {
       if (flag === '--resume-title' && id) {
         const { resolveTitle } = await import('./session-commands.ts')
@@ -225,6 +225,10 @@ export function formatHelp(): string {
   ${cliName} mcp prompts <名称> [--project]         列出提示词模板和参数
   ${cliName} mcp get <名称> <模板名> [JSON对象] [--project]   用字符串参数获取提示词
   可用 --protocol stdio 或 --protocol http 显式指定传输。变量只保存引用。
+
+模型协议
+  CODELITE_PROVIDER 默认为 anthropic。设为 openai 使用 OpenAI Responses，目前仅支持文本对话。
+  config 只管理所选协议的配置。OpenAI 可用 OPENAI_MODEL、OPENAI_API_KEY 和 OPENAI_BASE_URL。
 
 项目指令
   交互启动时可选择是否发送工作区 AGENTS.md。管道输入默认跳过。

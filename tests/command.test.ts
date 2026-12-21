@@ -31,6 +31,19 @@ async function fixture(t: TestContext) {
   return { root, run }
 }
 
+await test('已批准的项目命令也不继承模型凭证', async t => {
+  const { run } = await fixture(t)
+  const keys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'OPENAI_ADMIN_KEY']
+  const env = process.env
+  try {
+    process.env = { ...env, ...Object.fromEntries(keys.map(key => [key, 'fixture'])) }
+    const turn = await run([script(`if (${JSON.stringify(keys)}.some(key => key in process.env)) process.exit(1)`)])
+    assert.equal(turn.tools[0]?.status, 'success')
+  } finally {
+    process.env = env
+  }
+})
+
 await test('逐次审批可执行文件、参数和目录，参数保持原义，拒绝或过期响应不执行', async t => {
   const { root, run } = await fixture(t)
   const cwd = join(root, '工作区')

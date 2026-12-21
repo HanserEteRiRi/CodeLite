@@ -241,3 +241,9 @@ Node.js 26.15.0 下 npm run check 通过，338 项中 336 项通过、0 项失�
 src/model-provider.ts 统一检测和会话接口。config show、config test、ask 与 chat 显示模型协议，默认 anthropic，拒绝未知 CODELITE_PROVIDER。会话指纹区分协议，原 Anthropic 会话兼容。已更新本机安装版。详见[变更日志](docs/changes/2026-12-22-004-provider-interface.md)。
 
 Node.js 26.15.0 下 npm run check 通过，343 项中 341 项通过、0 项失败，非 Windows 和符号链接权限用例各跳过 1 项。第 42 步接入 OpenAI Responses API，先用模拟服务验证独立配置和凭证隔离、连接检测及流式文本。
+
+## 2026-12-22 · 第 42 步
+
+CODELITE_PROVIDER=openai 启用 OpenAI Responses，默认仍为 anthropic。src/openai.ts 处理检测和文本流，src/model-session.ts 复用预算、摘要、裁剪和恢复。独立 openai.json 与 OPENAI_*，Windows 凭证按协议和地址隔离。本机安装版已更新。详见[变更日志](docs/changes/2026-12-22-005-openai-responses.md)。
+
+Node.js 26.15.0 下 npm run check 通过，361 项中 359 项通过、0 项失败，非 Windows 和符号链接权限用例各跳过 1 项。回环服务验证成功，未连接真实模型。下一步接入 OpenAI Function Calling、审批、结果配对和历史恢复。

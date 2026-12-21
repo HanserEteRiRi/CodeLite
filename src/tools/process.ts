@@ -62,7 +62,7 @@ export async function runProcess(command: CommandSpec, signal?: AbortSignal): Pr
   let child: ChildProcessByStdio<null, Readable, Readable>
   // 在本机执行项目脚本时，不把模型认证凭据传给子进程。
   const env = Object.fromEntries(Object.entries(process.env).filter(
-    ([name]) => !/^ANTHROPIC_(API_KEY|AUTH_TOKEN)$/i.test(name),
+    ([name]) => !/^(?:ANTHROPIC_(API_KEY|AUTH_TOKEN)|OPENAI_(API_KEY|ADMIN_KEY))$/i.test(name),
   ))
   try {
     child = spawn(executable, args, {

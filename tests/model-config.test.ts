@@ -173,3 +173,50 @@ await test('拒绝凭证参数和多余选项，文件保持原样', t => {
   }
   assert.equal(existsSync(file), false)
 })
+
+const openAI = { CODELITE_PROVIDER: 'openai' }
+const gateway = { ...openAI, OPENAI_MODEL: 'responses-model', OPENAI_BASE_URL: 'http://127.0.0.1:9999/private-route/v1/' }
+
+await test('OpenAI 独立读取环境变量、保存和清除，环境凭证不能被磁盘地址重定向', t => {
+  const { run, home, file } = fixture(t)
+  const other = join(home, '.code-lite', 'openai.json')
+  run('config save', snapshot, 'y\n')
+  const original = readFileSync(file, 'utf8')
+  const defaults = run('config show', { ...snapshot, ...openAI })
+  assert.match(defaults, /OpenAI Responses/)
+  assert.match(defaults, /https:\/\/api\.openai\.com/)
+  assert.doesNotMatch(defaults, /saved-model|gateway|ANTHROPIC/)
+  assert.match(run('config save', { ...snapshot, ...openAI }, 'y\n', 1), /OPENAI_MODEL/)
+  assert.match(run('config save', { ...gateway, OPENAI_BASE_URL: 'http://remote.invalid' }, 'y\n', 1), /OPENAI_BASE_URL/)
+  assert.match(run('config save', { ...gateway, OPENAI_API_KEY: 'private-key-test' }, 'y\n'), /openai\.json/)
+  const saved = readFileSync(other, 'utf8')
+  assert.doesNotMatch(saved, secrets)
+  assert.match(saved, /"baseURL": "http:\/\/127\.0\.0\.1:9999\/private-route"/)
+  const shown = run('config', { ...openAI, ...credentials, ANTHROPIC_CUSTOM_HEADERS: 'x-test: fake' })
+  assert.match(shown, /responses-model.*用户配置/)
+  assert.doesNotMatch(shown, /private-route|启动将被阻止|ANTHROPIC/)
+  assert.match(run('chat', { ...openAI, ...credentials }, '/exit\n', 1), /OPENAI_API_KEY/)
+  assert.match(run('chat', { ...openAI, OPENAI_API_KEY: 'private-key-test' }, '/exit\n', 1), /OPENAI_BASE_URL/)
+  assert.match(run('config clear', openAI, 'y\n'), /openai\.json/)
+  assert.equal(existsSync(other), false)
+  assert.equal(readFileSync(file, 'utf8'), original)
+})
+
+await test('同一服务的 Windows 密文不能跨协议、跨路径使用', { skip: process.platform !== 'win32' }, t => {
+  const { run, home, file } = fixture(t)
+  const other = join(home, '.code-lite', 'openai.json')
+  run('config save --with-credential', { ...gateway, OPENAI_API_KEY: 'private-key-test' }, 'y\n')
+  const saved = readFileSync(other, 'utf8')
+  assert.doesNotMatch(saved, secrets)
+  assert.match(run('config', openAI), /Windows 加密/)
+  assert.match(run('config test', openAI, 'n\n'), /已取消，未发送请求/)
+  writeFileSync(file, saved)
+  assert.match(run('chat', {}, '/exit\n', 1), /解密/)
+  writeFileSync(other, saved.replace('/private-route', '/changed'))
+  assert.match(run('chat', openAI, '/exit\n', 1), /解密/)
+  run('config save --with-credential', {
+    ANTHROPIC_BASE_URL: gateway.OPENAI_BASE_URL, ANTHROPIC_MODEL: 'model', ANTHROPIC_API_KEY: 'private-token-test',
+  }, 'y\n')
+  writeFileSync(other, readFileSync(file))
+  assert.match(run('chat', openAI, '/exit\n', 1), /解密/)
+})

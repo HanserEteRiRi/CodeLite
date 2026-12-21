@@ -29,6 +29,27 @@ codelite demo
 
 ## 在自己的项目里使用
 
+默认使用 **Anthropic Messages**，支持文件、命令、技能和 MCP 工具。**OpenAI Responses** 目前支持单次问答、多轮文本对话、项目指令、摘要和会话恢复。使用 OpenAI 时，请把要讨论的代码贴到问题里，助手暂时无法主动读取或修改文件。
+
+### 使用 OpenAI
+
+在 PowerShell 中选择协议，然后运行向导。填写有权使用且支持 Responses API 的模型 ID。使用官方服务时保留默认地址 `https://api.openai.com`。Windows 下选 API Key，看到「隐藏输入」后再输入密钥。向导和配置查看都不会联网。
+
+```powershell
+$env:CODELITE_PROVIDER = "openai"
+codelite config setup
+codelite config show
+codelite config test
+codelite ask "用一段示例解释 TypeScript 的判别联合"
+codelite chat
+```
+
+`config test` 需要确认，测试和问答都可能产生费用。新开终端后请重新执行第一行来选择 OpenAI。切回 Anthropic 可运行 `$env:CODELITE_PROVIDER = "anthropic"`。
+
+如果未保存凭证，请用 `$env:OPENAI_API_KEY = Read-Host "API Key" -MaskInput` 在当前终端提供。也可以跳过向导，同时设置 `OPENAI_MODEL`。自定义服务需支持流式 Responses API，并设置 `OPENAI_BASE_URL`，可带末尾的 `/v1`，无需填写 `/responses`。对话历史由 CodeLite 管理，每轮都会发送当前上下文。选择 `--save` 会在本机明文保存。
+
+### 使用 Anthropic
+
 首次使用时，在交互终端运行模型配置向导。配置过程不会向模型发送请求。
 
 ```powershell
@@ -70,16 +91,16 @@ codelite chat
 
 运行 `codelite config show`，检查模型协议、模型、服务、上下文窗口、自动摘要和凭证的来源。查看配置不会联网、解密或显示密钥。服务只显示协议、主机和端口。
 
-当前支持 **Anthropic Messages**。使用兼容服务时，请确认它支持该协议。仅更换服务地址无法直接接入 OpenAI 官方 API。连接检测和对话启动时都会显示实际使用的模型协议。
+`config` 命令只管理 `CODELITE_PROVIDER` 选中的协议。两套配置分开保存。连接检测和对话启动时都会显示实际使用的模型协议。
 
 | 命令 | 确认后的效果 |
 |---|---|
 | `codelite config setup` | 在交互终端逐项填写。默认值来自已保存的设置或程序默认值，向导不会导入环境变量 |
 | `codelite config save` | 用当前环境和默认值替换用户配置，只保存模型、服务地址、窗口和自动摘要开关。已有的加密凭证也会移除 |
-| `codelite config save --with-credential` | Windows 下同时加密保存当前凭证。下次打开终端可直接运行 `codelite chat` |
+| `codelite config save --with-credential` | Windows 下同时加密保存当前凭证。下次选中同一协议后即可运行 `codelite chat` |
 | `codelite config clear` | 删除用户模型配置和其中的凭证，保留当前环境变量、会话、技能和 MCP 配置 |
 
-使用 `config save` 从环境变量导入时，必须先设置 `ANTHROPIC_MODEL`。自定义服务还需设置 `ANTHROPIC_BASE_URL`。完整地址会明文写入 `~/.code-lite/model.json`，不要把密钥放在路径中。项目里的同名文件不会生效。
+使用 `config save` 从环境变量导入时，按协议设置 `ANTHROPIC_MODEL` 或 `OPENAI_MODEL`。自定义服务还需设置对应的 `ANTHROPIC_BASE_URL` 或 `OPENAI_BASE_URL`。完整地址会明文写入 `~/.code-lite/model.json`（Anthropic）或 `~/.code-lite/openai.json`（OpenAI），不要把密钥放在路径中。项目里的同名文件不会生效。
 
 **启动时按字段优先使用环境变量，其次是用户配置，最后是默认值。** 保存后新开的 `ask` 和 `chat` 会读取配置。只保存模型设置时，新终端仍需提供凭证。用环境变量提供凭证访问自定义服务时，还须在同一环境中设置服务地址。更换地址或路径后，已保存的凭证不能沿用。
 
@@ -87,16 +108,16 @@ Windows 使用 [DPAPI 的当前用户保护](https://learn.microsoft.com/en-us/d
 
 ## 检查模型连接
 
-运行 `codelite config test`，先核对模型 ID 和服务地址。直接回车取消。输入 `y` 后，CodeLite 发送一条固定消息 `Reply with OK.`，请求最多 8 个输出 Token。不会发送项目文件、对话历史或工具列表，也不会保存会话。
+运行 `codelite config test`，先核对模型 ID 和服务地址。直接回车取消。输入 `y` 后，CodeLite 发送一条固定消息 `Reply with OK.`。Anthropic 的输出上限为 8 个 Token，OpenAI 为 64 个 Token。推理模型可能在返回正文前就用完检测额度。不会发送项目文件、对话历史或工具列表，也不会保存会话。
 
 成功时终端显示接收完整流式回复的耗时，以及服务提供的 Token 用量。连接成功只说明这次短消息获得了有效文本回复，工具调用和长对话仍需另行验证。程序不会打印回复正文、密钥或服务返回的错误原文。
 
 | 检测结果 | 建议检查 |
 |---|---|
-| HTTP 401 或 403 | 凭证是否有效，当前账户是否有模型访问权限。当前版本使用 Bearer 认证，请确认兼容服务支持这种方式 |
-| HTTP 404 或重定向 | 服务地址、模型 ID 和 Messages 路径。程序不会跟随重定向 |
+| HTTP 401 或 403 | 凭证是否有效，当前账户是否有模型访问权限。OpenAI 使用 Bearer，Anthropic 请核对所选凭证方式 |
+| HTTP 404 或重定向 | 服务地址、模型 ID 和对应的 `/v1/messages` 或 `/v1/responses` 路径。程序不会跟随重定向 |
 | HTTP 429 或 5xx | 请求频率、可用额度或网关状态。程序不会自动重试 |
-| 回复不完整或格式无效 | 服务是否支持 Anthropic Messages 流式响应，连接是否中途断开 |
+| 回复不完整或格式无效 | 服务是否支持所选协议的流式响应，连接是否中途断开 |
 
 请求超时为 15 秒。发送后可按 Ctrl+C 中止等待，服务仍可能计费。只想离线核对配置时，用 `codelite config show`。
 

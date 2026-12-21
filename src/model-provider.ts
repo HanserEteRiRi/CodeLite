@@ -45,6 +45,7 @@ export interface ModelProvider {
   readonly id: string
   readonly label: string
   readonly probeTokens: number
+  readonly textOnly?: boolean
   probe(config: ConnectionOptions, prompt: string, signal: AbortSignal): Promise<ProbeResult>
   createSession(input: SessionInput, restored?: unknown): Promise<ModelSession>
 }
@@ -64,8 +65,24 @@ export const anthropicProvider: ModelProvider = {
   },
 }
 
+export const openaiProvider: ModelProvider = {
+  id: 'openai',
+  label: 'OpenAI Responses',
+  probeTokens: 64,
+  textOnly: true,
+  async probe(config, prompt, signal) {
+    const { probeOpenAI } = await import('./openai.ts')
+    return probeOpenAI(config, prompt, this.probeTokens, signal)
+  },
+  async createSession(input, restored) {
+    const { createOpenAISession } = await import('./openai.ts')
+    return createOpenAISession(input, restored)
+  },
+}
+
 export function selectProvider(env: NodeJS.ProcessEnv): ModelProvider {
   const id = env.CODELITE_PROVIDER?.trim()
   if (!id || id === anthropicProvider.id) return anthropicProvider
-  throw new ConfigError('CODELITE_PROVIDER 暂只支持 anthropic，未加载其他协议。')
+  if (id === openaiProvider.id) return openaiProvider
+  throw new ConfigError('CODELITE_PROVIDER 仅支持 anthropic 或 openai，未加载其他协议。')
 }

@@ -70,7 +70,7 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
   const skills = options.skills && createSkillTools(options.skills)
   const external = options.mcpTools ?? []
   const inputs = new Map(external.map(tool => [tool.name, tool.inputSchema]))
-  const { catalog, executeTool, compactableTools } = createToolRegistry([
+  const { catalog, executeTool, compactableTools } = createToolRegistry(config.provider.textOnly ? [] : [
     askUserTool, ...await createFileTools(root), await createCommandTool(root), store.tool,
     ...(skills?.tools ?? []),
     ...external,

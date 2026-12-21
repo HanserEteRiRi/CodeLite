@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { createServer, type ServerResponse } from 'node:http'
 import { test, type TestContext } from 'node:test'
 import { probeModel } from '../src/model-connection.ts'
-import { anthropicProvider } from '../src/model-provider.ts'
+import { anthropicProvider, openaiProvider } from '../src/model-provider.ts'
 
 async function service(t: TestContext, respond: (response: ServerResponse) => void) {
   const headers = process.env.ANTHROPIC_CUSTOM_HEADERS
@@ -24,22 +24,24 @@ async function service(t: TestContext, respond: (response: ServerResponse) => vo
   return { provider: anthropicProvider, baseURL: `http://127.0.0.1:${address.port}`, model: 'test-model', apiKey: 'test-key' }
 }
 
-await test('检测在响应流停滞时超时，等待响应时也能主动取消', { timeout: 10000 }, async t => {
-  const started = Promise.withResolvers<void>()
-  const config = await service(t, res => {
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    res.write(': heartbeat\n\n')
-    started.resolve()
+for (const provider of [anthropicProvider, openaiProvider]) {
+  await test(provider.label + ' 检测在响应流停滞时超时，等待响应时也能主动取消', { timeout: 10000 }, async t => {
+    const started = Promise.withResolvers<void>()
+    const config = await service(t, res => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write(': heartbeat\n\n')
+      started.resolve()
+    })
+    const controller = new AbortController()
+    const pending = probeModel({ ...config, provider }, controller.signal)
+    await started.promise
+    controller.abort()
+    await assert.rejects(pending, { name: 'AbortError' })
+    const result = await probeModel({ ...config, provider }, new AbortController().signal, 250)
+    assert.equal(result.ok, false)
+    assert.match(result.reason, /超时/)
   })
-  const controller = new AbortController()
-  const pending = probeModel(config, controller.signal)
-  await started.promise
-  controller.abort()
-  await assert.rejects(pending, { name: 'AbortError' })
-  const result = await probeModel(config, new AbortController().signal, 250)
-  assert.equal(result.ok, false)
-  assert.match(result.reason, /超时/)
-})
+}
 
 await test('连接检测拒绝空白、工具请求和未正常结束的消息，接受达到上限的有效文本', async t => {
   let text = ' '

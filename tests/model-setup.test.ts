@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { collectSetup } from '../src/model-setup.ts'
-import type { Saved } from '../src/model-settings.ts'
+import { openAISettings, type Profile, type Saved } from '../src/model-settings.ts'
 import { parseArgs } from '../src/cli.ts'
 
 const previous: Saved = {
@@ -9,7 +9,7 @@ const previous: Saved = {
   contextWindow: 72000, autoCompact: true, protectedCredential: 'fakeBlob',
 }
 
-async function setup(answers: string[], saved?: Saved, windows = true) {
+async function setup(answers: string[], saved?: Saved, windows = true, profile?: Profile) {
   const messages: string[] = []
   const secrets: string[] = []
   const result = await collectSetup(saved, {
@@ -20,7 +20,7 @@ async function setup(answers: string[], saved?: Saved, windows = true) {
       return Promise.resolve(answer)
     },
     write: line => messages.push(line),
-  }, windows)
+  }, windows, profile)
   const output = messages.join('\n')
   assert.doesNotMatch(output, /fakeBlob|fixture-secret|private-route/)
   assert.deepEqual(answers, [])
@@ -71,4 +71,19 @@ await test('各阶段输入终止或最终确认回车均不生成待保存配�
   for (let i = 0; i <= answers.length; i++) {
     assert.equal((await setup(answers.slice(0, i))).result, undefined)
   }
+})
+
+await test('OpenAI 向导只接受 API Key，保留同址凭证或不保存', async () => {
+  const fresh = await setup(['model', '', '', '', '2', '1', 'fixture-secret', 'y'], undefined, true, openAISettings)
+  assert.doesNotMatch(fresh.output, /Bearer|model\.json/)
+  assert.match(fresh.output, /openai\.json/)
+  assert.match(fresh.output, /请选择列表中的编号/)
+  assert.deepEqual(fresh.secrets, ['fixture-secret'])
+  assert.deepEqual(fresh.result?.credential, { apiKey: 'fixture-secret' })
+  assert.equal(fresh.result?.next.baseURL, 'https://api.openai.com')
+  const keep = await setup(['', previous.baseURL + '/v1/', '', '', '4', 'y'], previous, true, openAISettings)
+  assert.deepEqual(keep.result?.next, previous)
+  const changed = await setup(['', 'https://gateway.invalid/new', '', '', '4', '3', 'y'], previous, true, openAISettings)
+  assert.equal(changed.result?.next.protectedCredential, undefined)
+  assert.match(changed.output, /移除原凭证/)
 })

@@ -465,6 +465,15 @@ Agent 只需要知道工具名称、说明和参数规则。传输层负责把�
 
 可用 `node --test tests/model-provider.test.ts tests/session-store.test.ts tests/config-test.test.ts` 验证替换适配器、审批、历史提交、未知协议和会话隔离。
 
-### 下一步 · OpenAI Responses API
+## 第 42 步 · OpenAI 流式文本
 
-第 42 步优先实现 OpenAI 适配器和独立配置入口。先用本机模拟服务验证协议选择、凭证和服务地址隔离、连接检测、流式文本和单次提问。随后验证工具调用与结果配对、多轮上下文、用量和会话恢复。接入前需明确 OpenAI 消息如何生成和保存，避免把 Anthropic 专用的历史内容块直接发送给另一协议。真实服务验证单独进行。
+[OpenAI 适配器](../src/openai.ts)通过官方 Node SDK 调用 Responses API。协议和事件格式参考[快速入门](https://developers.openai.com/api/docs/quickstart)与[流式响应指南](https://developers.openai.com/api/docs/guides/streaming-responses)。使用 `CODELITE_PROVIDER=openai` 选择协议。默认仍用 Anthropic。两个适配器按需加载。
+
+- [模型配置](../src/model-config.ts)按协议选择独立文件和变量前缀。Windows 新密文绑定 OpenAI 协议和完整地址，旧 Anthropic 密文继续使用原来的作用域。检测只发送固定短消息，关闭重试和自动重定向。
+- [共享会话](../src/model-session.ts)负责上下文预算、裁剪、摘要、检查点和回合提交。沿用原有存档结构和内容块类型。OpenAI 只接收 user、assistant 角色和字符串，拒绝工具块，系统指令单独放入 instructions。每轮发送本地历史并指定 `store: false`，无需服务端会话 ID。
+- 例如用户先问「什么是闭包」，再问「举例」。第二次请求的 input 包含第一问、第一答和第二问。文本增量直接交给终端，结束时核对完整正文并读取用量，Agent 成功结束回合后才提交历史。取消、断流或输出不一致都会丢弃本轮试算。摘要沿用相同的传输逻辑，但不会向终端展示片段。
+- `node --test tests/openai.test.ts tests/model-connection.test.ts tests/model-config.test.ts tests/model-setup.test.ts` 通过回环服务和临时用户目录验证协议、错误处理、恢复及凭证隔离。完整检查见 `npm run check`。
+
+### 下一步 · OpenAI 工具调用
+
+第 43 步将工具定义转为 Function Calling 请求，校验完整参数与 call_id，通过既有审批和执行链路产生 function_call_output，再验证多轮配对与恢复。当前 OpenAI 会话不注册本地工具，也不启动技能或 MCP。真实服务联调单独进行。

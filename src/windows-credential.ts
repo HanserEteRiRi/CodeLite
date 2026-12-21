@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
+import type { Profile } from './model-settings.ts'
 
 const maxValue = 16 * 1024
 const maxBlob = 32 * 1024
@@ -30,14 +31,16 @@ function decode(blob: string) {
   return data
 }
 
-async function run(operation: 'protect' | 'unprotect', input: string, baseURL: string) {
+async function run(operation: 'protect' | 'unprotect', input: string, baseURL: string, provider: Profile['id']) {
   if (process.platform !== 'win32') throw new Error('仅 Windows 支持本地凭证保护。')
   const root = process.env.SystemRoot
   if (!root || !/^[a-z]:\\/i.test(root) || baseURL.length > maxValue) throw new Error(failure)
   const url = URL.parse(baseURL)
   if (!url || !input || input.length > maxBlob) throw new Error(failure)
   // 调用方已经按模型接口规则处理过路径，不能再次移除 /v1。
-  const entropy = Buffer.from(`CodeLite:credential:v1:${url.href}`).toString('base64')
+  // 原 v1 命名空间仅留给 Anthropic，保证已有密文可读。
+  const scope = provider === 'anthropic' ? 'v1' : `v2:${provider}`
+  const entropy = Buffer.from(`CodeLite:credential:${scope}:${url.href}`).toString('base64')
   const data = operation === 'protect' ? Buffer.from(input) : decode(input)
   if (operation === 'protect' && data.length > maxValue) throw new Error(failure)
 
@@ -58,10 +61,10 @@ async function run(operation: 'protect' | 'unprotect', input: string, baseURL: s
   return bytes.toString('utf8')
 }
 
-export async function protectCredential(value: string, baseURL: string): Promise<string> {
-  return run('protect', value, baseURL)
+export async function protectCredential(value: string, baseURL: string, provider: Profile['id'] = 'anthropic'): Promise<string> {
+  return run('protect', value, baseURL, provider)
 }
 
-export async function unprotectCredential(blob: string, baseURL: string): Promise<string> {
-  return run('unprotect', blob, baseURL)
+export async function unprotectCredential(blob: string, baseURL: string, provider: Profile['id'] = 'anthropic'): Promise<string> {
+  return run('unprotect', blob, baseURL, provider)
 }

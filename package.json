@@ -13,7 +13,8 @@
   ],
   "bundleDependencies": [
     "@anthropic-ai/sdk",
-    "diff"
+    "diff",
+    "openai"
   ],
   "packageManager": "npm@11.21.3",
   "engines": {
@@ -37,6 +38,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.21.0",
-    "diff": "9.0.0"
+    "diff": "9.0.0",
+    "openai": "7.80.0"
   }
 }

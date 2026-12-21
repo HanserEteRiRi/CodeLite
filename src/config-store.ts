@@ -4,7 +4,7 @@ import { checkedDirectory, readInstructionBytes } from './instruction-file.ts'
 
 export class ConfigStoreError extends Error {}
 
-export async function openConfigFile(root: string, name: 'model.json' | 'mcp.json', maxBytes: number) {
+export async function openConfigFile(root: string, name: 'model.json' | 'openai.json' | 'mcp.json', maxBytes: number) {
   if (!(await lstat(root)).isDirectory()) throw new Error()
   const base = await realpath(root)
   const directory = join(base, '.code-lite')
