@@ -63,6 +63,7 @@ await test('npm 包可离线安装，并从其他工作区运行 codelite', asyn
   const help = run('--help')
   assert.match(help, /codelite chat/)
   assert.match(help, /codelite config setup/)
+  assert.match(help, /codelite config test/)
   assert.doesNotMatch(help, /src\/main\.ts/)
   assert.equal(run('--version').trim(), pkg.version)
   assert.match(run('skills', 'list'), /项目.*check-package.*检查安装包/)

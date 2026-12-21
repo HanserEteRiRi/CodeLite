@@ -443,3 +443,13 @@ Agent 只需要知道工具名称、说明和参数规则。传输层负责把�
 3. 最后一次确认前，待写入的非敏感设置与新凭证分开保存于内存。确认后，向导和环境变量导入共用加密及文件写入流程。取消不落盘，确认期间其他进程改动了文件则拒绝覆盖。
 
 运行 `node --test tests/model-setup.test.ts tests/setup-input.test.ts tests/model-config.test.ts` 检查模拟终端、输入校验、取消、凭证切换和管道拒绝。交互验收另用独立临时用户目录，在 Windows 终端输入合成凭证，验证无回显、重新启动和清除。
+
+## 第 40 步 · 单次模型连接检测
+
+[配置命令](../src/cli.ts)独立分派 `config test`。它复用 [modelConfig](../src/model-config.ts) 解析本次生效的模型、服务和凭证。配置有误时直接返回。终端只显示服务来源地址和模型 ID，提示请求内容与计费风险，用户确认前不连接。
+
+1. [连接检测](../src/model-connection.ts)只发送一条固定的用户消息，输出上限 8 Token。不加载项目指令、技能、MCP、工具或会话，不进入 Agent 循环。15 秒超时从确认后开始，Ctrl+C 可中止等待。
+2. [共享客户端](../src/anthropic-client.ts)由检测、[正常对话和摘要](../src/anthropic.ts)共用。保留 SDK 日志关闭、禁用自动重试、禁止自动重定向和流完整性校验。锁定的 SDK 1.21.0 在回环测试中通过 Bearer 头传递 API Key，升级依赖时需核对该行为。
+3. 仅接受含非空文本、没有工具请求且以 end_turn 或 max_tokens 结束的完整助手消息。检测不依赖回复措辞。终端显示请求总耗时和可用的用量数据，省略回复正文与原始服务错误。正常成功或主动拒绝返回 0，检测失败返回 1，中断返回 130。
+
+运行 `node --test tests/config-test.test.ts tests/model-connection.test.ts` 检查固定请求、确认、错误脱敏、无重试、流截断、超时和中止。测试使用临时目录、合成凭证和回环服务，不要求真实 API。

@@ -57,8 +57,12 @@ export const commands = {
   },
   config: {
     aliases: ['config'],
-    description: '查看、保存或清除用户模型配置',
+    description: '管理用户模型配置或测试模型连接',
     async run(args: string[]) {
+      if (args[0] === 'test') {
+        const { runConnectionTest } = await import('./model-connection.ts')
+        return runConnectionTest()
+      }
       const { runConfig } = await import('./model-config.ts')
       return runConfig(args)
     },
@@ -140,7 +144,7 @@ export function parseArgs(args: string[]): ParseResult {
     return args[2]?.trim() ? 'chat' : 'missing-session'
   }
   if (arg === 'config') {
-    if (args.length === 1 || (args.length === 2 && ['show', 'setup', 'save', 'clear'].includes(args[1] ?? ''))) return 'config'
+    if (args.length === 1 || (args.length === 2 && ['show', 'setup', 'test', 'save', 'clear'].includes(args[1] ?? ''))) return 'config'
     return args.length === 3 && args[1] === 'save' && args[2] === '--with-credential' ? 'config' : 'invalid-config'
   }
   if (arg === 'mcp') return parseMcpCommand(args.slice(1)) ? 'mcp' : 'invalid-mcp'
@@ -194,6 +198,7 @@ export function formatHelp(): string {
   ${cliName} [选项]
   ${cliName} config [show]    离线查看模型配置和来源，隐藏凭证
   ${cliName} config setup     交互设置模型、服务和上下文，Windows 支持隐藏输入凭证
+  ${cliName} config test      确认后发送一次短消息，测试流式响应和耗时，可能计费
   ${cliName} config save [--with-credential]    从环境变量保存配置，Windows 可选加密保存凭证
   ${cliName} config clear     清除已保存的模型配置和凭证
   ${cliName} ask [--instructions] [--skills] [--mcp 名称] "你的问题"

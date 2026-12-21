@@ -47,6 +47,8 @@ $env:ANTHROPIC_MODEL = Read-Host "模型 ID"
 $env:ANTHROPIC_API_KEY = Read-Host "API Key" -MaskInput
 ```
 
+可以先用 `codelite config test` 检查连接。确认后会向当前模型服务发送一次可能计费的请求。
+
 在同一个终端中切换到要处理的项目目录。把下面的路径换成你的项目路径。
 
 ```powershell
@@ -80,6 +82,21 @@ codelite chat
 **启动时按字段优先使用环境变量，其次是用户配置，最后是默认值。** 保存后新开的 `ask` 和 `chat` 会读取配置。只保存模型设置时，新终端仍需提供凭证。用环境变量提供凭证访问自定义服务时，还须在同一环境中设置服务地址。更换地址或路径后，已保存的凭证不能沿用。
 
 Windows 使用 [DPAPI 的当前用户保护](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope?view=netframework-4.8.1)。同一账户下运行的其他程序也可能解密凭证，请只批准可信命令。其他系统请通过环境变量提供凭证。请勿把真实密钥写入命令参数或项目文件。
+
+## 检查模型连接
+
+运行 `codelite config test`，先核对模型 ID 和服务地址。直接回车取消。输入 `y` 后，CodeLite 发送一条固定消息 `Reply with OK.`，请求最多 8 个输出 Token。不会发送项目文件、对话历史或工具列表，也不会保存会话。
+
+成功时终端显示接收完整流式回复的耗时，以及服务提供的 Token 用量。连接成功只说明这次短消息获得了有效文本回复，工具调用和长对话仍需另行验证。程序不会打印回复正文、密钥或服务返回的错误原文。
+
+| 检测结果 | 建议检查 |
+|---|---|
+| HTTP 401 或 403 | 凭证是否有效，当前账户是否有模型访问权限。当前版本使用 Bearer 认证，请确认兼容服务支持这种方式 |
+| HTTP 404 或重定向 | 服务地址、模型 ID 和 Messages 路径。程序不会跟随重定向 |
+| HTTP 429 或 5xx | 请求频率、可用额度或网关状态。程序不会自动重试 |
+| 回复不完整或格式无效 | 服务是否支持 Anthropic Messages 流式响应，连接是否中途断开 |
+
+请求超时为 15 秒。发送后可按 Ctrl+C 中止等待，服务仍可能计费。只想离线核对配置时，用 `codelite config show`。
 
 ## 让助手了解项目约定
 

@@ -229,3 +229,9 @@ Node.js 26.15.0 下 npm run check 通过，315 项中 313 项通过、0 项失�
 codelite config setup 提供交互向导。src/setup-input.ts 隔离编辑和隐藏输入，src/model-setup.ts 收集并确认配置，src/model-settings.ts 统一校验，src/model-config.ts 复用凭证加密和写入流程。已更新本机安装版。详见[变更日志](docs/changes/2026-12-22-002-config-setup.md)。
 
 Node.js 26.15.0 下 npm run check 通过，327 项中 325 项通过、0 项失败，非 Windows 用例和文件符号链接权限用例各跳过 1 项。Windows 伪终端验证隐藏输入、加密保存、跨进程启动和 Ctrl+C 取消。
+
+## 2026-12-22 · 第 40 步
+
+config test 经确认后发送一次短消息，检查流式文本、耗时和用量。src/model-connection.ts 不进入 Agent 循环，src/anthropic-client.ts 与正常对话共用认证、流校验和诊断。已更新本机安装版。仅使用本机模拟服务，未验证真实 API。详见[变更日志](docs/changes/2026-12-22-003-model-connection.md)。
+
+Node.js 26.15.0 下 npm run check 通过，338 项中 336 项通过、0 项失败，非 Windows 用例和文件符号链接权限用例各跳过 1 项。
