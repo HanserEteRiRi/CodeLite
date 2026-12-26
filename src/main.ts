@@ -4,7 +4,7 @@ import { cliName, commands, parseInvocation } from './cli.ts'
 const { command: result, args, ...flags } = parseInvocation(process.argv.slice(2))
 
 if (result === 'invalid-config') {
-  console.error('请使用 config setup、config show、config test、config save [--with-credential] 或 config clear。请勿在参数中输入凭证。')
+  console.error('请使用 config setup、config show、config test [--tools]、config save [--with-credential] 或 config clear。请勿在参数中输入凭证。')
   process.exitCode = 1
 } else if (result === 'invalid-mcp') {
   console.error(`MCP 参数无效，请核对名称、资源 URI、JSON 对象、传输方式和变量引用。模板参数值必须是字符串。运行 ${cliName} --help 查看示例。`)

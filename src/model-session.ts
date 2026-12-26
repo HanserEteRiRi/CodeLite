@@ -68,6 +68,7 @@ function planSnip(
   budget: ContextBudget,
   protectedFrom: number,
   boundary: number,
+  reserve: number,
 ) {
   if (budget.input * 10 < budget.limit * 7) return
   const target = Math.max(2000, budget.input - Math.floor(budget.limit * 0.6))
@@ -76,13 +77,13 @@ function planSnip(
   if (!cut) return
 
   // 用相同的本地估算方式比较裁剪前后，不能把校准差额算作节省量。
-  const window = budget.limit + MAX_OUTPUT_TOKENS
-  const before = contextBudget(request, window)
+  const window = budget.limit + reserve
+  const before = contextBudget(request, window, undefined, reserve)
   const candidate = {
     ...request, system: boundary ? request.system : request.system + snipNotice,
     messages: request.messages.toSpliced(cut.start, cut.count),
   }
-  const after = contextBudget(candidate, window)
+  const after = contextBudget(candidate, window, undefined, reserve)
   const saved = before.input - after.input
   if (saved < 2000 || after.input >= budget.input) return
   return { request: candidate, budget: after, saved, start: cut.start, count: cut.count }
@@ -168,7 +169,7 @@ async function summarize(
     // 摘要服务的用量不能校准主会话。两边都用本地估算，自动模式还要计入新问题。
     const estimate = (state: History) => contextBudget({
       system: options.systemPrompt(state.snipBoundary), tools: options.tools, messages: state.messages.concat(pending),
-    }, options.contextWindow)
+    }, options.contextWindow, undefined, options.maxOutputTokens)
     const after = estimate(candidate)
     const saved = estimate(history).input - after.input
     if (saved <= 0 || after.input > after.limit) {
@@ -199,7 +200,7 @@ export function createModelSession(options: SessionOptions, driver: SessionDrive
     context(): ContextBudget {
       const { messages, calibration, snipBoundary } = history
       const prompt = options.systemPrompt(snipBoundary)
-      return contextBudget({ system: prompt, tools: options.tools, messages }, options.contextWindow, calibration)
+      return contextBudget({ system: prompt, tools: options.tools, messages }, options.contextWindow, calibration, options.maxOutputTokens)
     },
     clear() {
       history = emptyHistory()
@@ -211,6 +212,7 @@ export function createModelSession(options: SessionOptions, driver: SessionDrive
 function modelForTurn(driver: SessionDriver, options: SessionOptions, history: History, automatic: { failures: number }) {
   // 工具 ID 只在当前回合内唯一。归档后只保留已经配对的消息，不跨回合查找调用。
   const batches = new Map<string, Blocks>()
+  const maxTokens = options.maxOutputTokens ?? MAX_OUTPUT_TOKENS
   let final: Blocks | undefined
   let start = history.messages.length
   let { messages: view, seenCount, snipBoundary, calibration } = history
@@ -235,7 +237,7 @@ function modelForTurn(driver: SessionDriver, options: SessionOptions, history: H
     async respond(messages: readonly ModelMessage[], signal?: AbortSignal) {
       signal?.throwIfAborted()
       let request = { system: options.systemPrompt(snipBoundary), tools: options.tools, messages: append(messages) }
-      let budget = contextBudget(request, options.contextWindow, calibration)
+      let budget = contextBudget(request, options.contextWindow, calibration, maxTokens)
       if (options.autoCompact && messages.length === 1 && automatic.failures < 3 &&
           budget.limit >= 20000 && budget.input >= budget.limit * 0.85) {
         const result = await summarize(driver, options, history, signal, request.messages.slice(start))
@@ -250,14 +252,14 @@ function modelForTurn(driver: SessionDriver, options: SessionOptions, history: H
           snipBoundary = result.history.snipBoundary
           calibration = undefined
           request = { system: options.systemPrompt(snipBoundary), tools: options.tools, messages: append(messages) }
-          budget = contextBudget(request, options.contextWindow)
+          budget = contextBudget(request, options.contextWindow, undefined, maxTokens)
         } else if (result.attempted) {
           automatic.failures++
           options.onSummary(`自动摘要未采用，${result.reason}。继续本地预算检查。`)
           if (automatic.failures === 3) options.onSummary('自动摘要已暂停。可用 /compact 手动重试。')
         }
       }
-      const cut = !snipped && planSnip(request, budget, Math.min(start, seenCount), snipBoundary)
+      const cut = !snipped && planSnip(request, budget, Math.min(start, seenCount), snipBoundary, maxTokens)
       if (cut) {
         request = cut.request
         budget = cut.budget
@@ -274,7 +276,7 @@ function modelForTurn(driver: SessionDriver, options: SessionOptions, history: H
         if (compact.count) {
           request.messages = compact.messages
           calibration = undefined
-          budget = contextBudget(request, options.contextWindow)
+          budget = contextBudget(request, options.contextWindow, undefined, maxTokens)
           options.onCompact(compact.count, compact.savedBytes)
         }
       }
@@ -284,7 +286,7 @@ function modelForTurn(driver: SessionDriver, options: SessionOptions, history: H
       const active = signal ? AbortSignal.any([signal, timeout]) : timeout
       try {
         const { result, usage, final: blocks } = await driver.request({
-          system: request.system, messages: request.messages, maxTokens: MAX_OUTPUT_TOKENS,
+          system: request.system, messages: request.messages, maxTokens,
           signal: active, turn: { batches, onText: options.onText },
         })
         view = request.messages

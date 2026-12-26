@@ -61,7 +61,7 @@ export const commands = {
     async run(args: string[]) {
       if (args[0] === 'test') {
         const { runConnectionTest } = await import('./model-connection.ts')
-        return runConnectionTest()
+        return runConnectionTest(args[1] === '--tools')
       }
       const { runConfig } = await import('./model-config.ts')
       return runConfig(args)
@@ -144,6 +144,7 @@ export function parseArgs(args: string[]): ParseResult {
     return args[2]?.trim() ? 'chat' : 'missing-session'
   }
   if (arg === 'config') {
+    if (args.length === 3 && args[1] === 'test' && args[2] === '--tools') return 'config'
     if (args.length === 1 || (args.length === 2 && ['show', 'setup', 'test', 'save', 'clear'].includes(args[1] ?? ''))) return 'config'
     return args.length === 3 && args[1] === 'save' && args[2] === '--with-credential' ? 'config' : 'invalid-config'
   }
@@ -199,6 +200,7 @@ export function formatHelp(): string {
   ${cliName} config [show]    离线查看模型配置和来源，隐藏凭证
   ${cliName} config setup     交互设置模型、服务和上下文，Windows 支持隐藏输入凭证
   ${cliName} config test      确认后发送一次短消息，测试流式响应和耗时，可能计费
+  ${cliName} config test --tools    确认后用隔离工具检测调用和回传，最多 2 次模型请求，可能计费
   ${cliName} config save [--with-credential]    从环境变量保存配置，Windows 可选加密保存凭证
   ${cliName} config clear     清除已保存的模型配置和凭证
   ${cliName} ask [--instructions] [--skills] [--mcp 名称] "你的问题"

@@ -257,3 +257,7 @@ Node.js 26.15.0 下 npm run check 通过，374 项中 372 项通过、0 项失�
 ## 2026-12-27 · 第 44 步
 
 保存型会话增加 tool-start 和 tool-end。src/core/agent.ts 在执行前和回执后等待日志同步，src/transcript.ts 还原未完成回合中的已知状态，只从上一个完整检查点续聊。已在临时项目实际中断进程并验证恢复。 Node.js 26.15.0 下 npm run check 通过，382 项中 380 项通过、0 项失败、2 项跳过。 详见[变更日志](docs/changes/2026-12-27-001-tool-journal.md)。
+
+## 2026-12-27 · 第 45 步
+
+config test --tools 通过当前协议在隔离会话验证一次无参数请求与随机值回传。最多两次、每次 512 输出、总计 45 秒。两种协议的回环测试通过，未配置或调用真实 OpenAI 服务。 Node.js 26.15.0 下 npm run check 通过，400 项中 398 项通过、0 项失败、2 项跳过。 详见[变更日志](docs/changes/2026-12-27-002-tool-probe.md)。

@@ -17,6 +17,7 @@ export type SessionInput = ConnectionOptions & {
   onText: (chunk: string) => void
   onError: (safeMessage: string) => void
   contextWindow: number
+  maxOutputTokens?: number
   autoCompact: boolean
   compactableTools: ReadonlySet<string>
   onUsage: (usage: TokenUsage) => void

@@ -1,4 +1,5 @@
 import { openConfirmations } from './confirm.ts'
+import { probeTools, toolProbeTimeoutMs, toolProbeTokens } from './tool-probe.ts'
 import { modelConfig } from './model-config.ts'
 import type { ConnectionOptions, ModelProvider } from './model-provider.ts'
 
@@ -25,7 +26,7 @@ export async function probeModel(
   }
 }
 
-export async function runConnectionTest() {
+export async function runConnectionTest(tools = false) {
   const config = await modelConfig(process.env)
   if (typeof config === 'string') {
     console.error(config)
@@ -33,30 +34,34 @@ export async function runConnectionTest() {
   }
 
   console.log(`模型协议  ${config.provider.label} · 模型  ${config.model} · 服务  ${new URL(config.baseURL).origin}`)
-  console.log(`发送一次固定短消息「${prompt}」，最多请求 ${config.provider.probeTokens} 个输出 Token，可能计费。不发送项目内容和对话历史。`)
+  if (tools) {
+    console.log(`用临时工具返回随机值，最多发送 2 次模型请求，每次最多 ${toolProbeTokens} 个输出 Token，总时限 ${toolProbeTimeoutMs / 1000} 秒，可能计费。`)
+    console.log('不读取或发送工作区文件、项目指令和对话历史，不启动 MCP，不保存会话。')
+  } else console.log(`发送一次固定短消息「${prompt}」，最多请求 ${config.provider.probeTokens} 个输出 Token，可能计费。不发送项目内容和对话历史。`)
   const controller = new AbortController()
   const cancel = () => controller.abort()
   const prompts = openConfirmations(cancel)
   process.once('SIGINT', cancel)
   process.once('SIGTERM', cancel)
   try {
-    const confirmed = await prompts.ask('确认测试连接？', controller.signal)
+    const confirmed = await prompts.ask(tools ? '确认测试工具调用？' : '确认测试连接？', controller.signal)
     prompts.close()
     if (!confirmed) {
       console.log('已取消，未发送请求。')
       return controller.signal.aborted ? 130 : 0
     }
-    const result = await probeModel(config, controller.signal)
+    const result = tools ? await probeTools(config, controller.signal) : await probeModel(config, controller.signal)
     if (!result.ok) {
-      console.error(`连接检测失败 · ${result.ms} ms · ${result.reason}。`)
+      console.error(`${tools ? '工具' : '连接'}检测失败 · ${result.ms} ms · ${result.reason}。`)
       return 1
     }
-    console.log(`连接成功 · 流式响应耗时 ${result.ms} ms${result.capped ? ' · 已达到检测输出上限' : ''}`)
+    if (tools) console.log(`工具检测成功 · 已核对调用与返回值 · 总耗时 ${result.ms} ms`)
+    else console.log(`连接成功 · 流式响应耗时 ${result.ms} ms${result.capped ? ' · 已达到检测输出上限' : ''}`)
     if (result.usage) console.log(`服务报告用量  输入 ${result.usage.input} · 输出 ${result.usage.output} Token`)
     return 0
   } catch (error) {
     if (!controller.signal.aborted) throw error
-    console.error('已中止连接检测。已发出的请求仍可能计费。')
+    console.error(tools ? '已中止工具检测。已发出的请求仍可能计费。' : '已中止连接检测。已发出的请求仍可能计费。')
     return 130
   } finally {
     prompts.close()
