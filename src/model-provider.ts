@@ -2,6 +2,7 @@ import type { ContextBudget, TokenUsage } from './core/context.ts'
 import type { Model } from './core/model.ts'
 import type { TurnEvent } from './core/turn.ts'
 import { ConfigError, type Credential } from './model-settings.ts'
+import type { RetryPolicy } from './model-retry.ts'
 
 export type ConnectionOptions = { model: string, baseURL: string } & Credential
 
@@ -18,6 +19,7 @@ export type SessionInput = ConnectionOptions & {
   onError: (safeMessage: string) => void
   contextWindow: number
   maxOutputTokens?: number
+  retry?: RetryPolicy
   autoCompact: boolean
   compactableTools: ReadonlySet<string>
   onUsage: (usage: TokenUsage) => void

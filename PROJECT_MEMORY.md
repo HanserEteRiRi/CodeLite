@@ -261,3 +261,7 @@ Node.js 26.15.0 下 npm run check 通过，374 项中 372 项通过、0 项失�
 ## 2026-12-27 · 第 45 步
 
 config test --tools 通过当前协议在隔离会话验证一次无参数请求与随机值回传。最多两次、每次 512 输出、总计 45 秒。两种协议的回环测试通过，未配置或调用真实 OpenAI 服务。 Node.js 26.15.0 下 npm run check 通过，400 项中 398 项通过、0 项失败、2 项跳过。 详见[变更日志](docs/changes/2026-12-27-002-tool-probe.md)。
+
+## 2026-12-27 · 第 46 步
+
+CODELITE_MAX_STEPS 设置每轮最多 1 至 50 步，默认 12。CODELITE_MAX_RETRIES 为 0 至 3，默认 0。src/model-retry.ts 只重试会话中明确的暂时 HTTP 错误，不重放工具或已开始的流。 Node.js 26.15.0 下 npm run check 通过，411 项中 409 项通过、0 项失败、2 项跳过。 详见[变更日志](docs/changes/2026-12-27-003-model-retries.md)。

@@ -5,7 +5,7 @@ import { confirmChange } from './confirm.ts'
 import { DEFAULT_CONTEXT_WINDOW } from './core/context.ts'
 import { selectProvider, type ModelProvider } from './model-provider.ts'
 import {
-  anthropicSettings, checkModel, ConfigError, openAISettings, type Profile, normalizeURL, parseCompact, parseSaved, parseWindow,
+  anthropicSettings, checkModel, ConfigError, openAISettings, type Profile, normalizeURL, parseCompact, parseSaved, parseWindow, runLimits,
   type Credential, type Saved, type Settings,
 } from './model-settings.ts'
 import { collectSetup, type SavePlan } from './model-setup.ts'
@@ -159,7 +159,9 @@ export async function runConfig([action = 'show', option]: string[]) {
     }
     const file = await openFile(profile)
     if (action === 'show') {
+      const { maxSteps, maxRetries } = runLimits(process.env)
       describe(resolveSettings(process.env, selection, parseSaved(file.original, profile)))
+      console.log(`当前进程  每轮最多 ${maxSteps} 步 · 每个模型请求最多重试 ${maxRetries} 次`)
       return 0
     }
     if (action === 'clear') {

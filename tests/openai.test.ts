@@ -35,7 +35,7 @@ const calls = {
   malformed: [first, { ...read('call_bad', 'bad.txt'), arguments: '{"path":' }],
   duplicate: [first, read(first.call_id, 'hidden.txt')],
 }
-type Reply = 'ok' | 'truncated' | 'failed' | 'mismatch' | 'incomplete' | 'summary' | keyof typeof calls | 401 | 307
+type Reply = 'ok' | 'truncated' | 'failed' | 'mismatch' | 'incomplete' | 'summary' | keyof typeof calls | 401 | 307 | 429
 
 function stream(reply: Exclude<Reply, number>, index: number, text: string) {
   const response = { id: 'resp_' + index, object: 'response', model, status: 'in_progress', output: [] }
@@ -89,7 +89,7 @@ function stream(reply: Exclude<Reply, number>, index: number, text: string) {
   return events.join('')
 }
 
-async function run(t: TestContext, args: string[], input: string, replies: Reply[], status = 0) {
+async function run(t: TestContext, args: string[], input: string, replies: Reply[], status = 0, retries?: string) {
   const home = await mkdtemp(join(tmpdir(), 'codelite-openai-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const cwd = join(home, 'project')
@@ -112,6 +112,7 @@ async function run(t: TestContext, args: string[], input: string, replies: Reply
       })
       if (!reply) return res.writeHead(400).end()
       if (reply === 307) return res.writeHead(307, { Location: '/redirect' }).end()
+      if (reply === 429) return res.writeHead(429, { 'Retry-After': '0' }).end(JSON.stringify({ error }))
       if (reply === 401) return res.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error }))
       const text = testing ? 'private-reply' : '模拟答复' + bodies.length
       res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(stream(reply, bodies.length, text))
@@ -132,6 +133,7 @@ async function run(t: TestContext, args: string[], input: string, replies: Reply
       env: {
         SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, TMP: home, TEMP: home, TMPDIR: home,
         CODELITE_PROVIDER: 'openai', OPENAI_API_KEY: apiKey, OPENAI_MODEL: model, OPENAI_BASE_URL: origin + '/private/v1',
+        CODELITE_MAX_RETRIES: retries,
         OPENAI_LOG: 'debug', OPENAI_ORG_ID: 'decoy-org', OPENAI_PROJECT_ID: 'decoy-project', OPENAI_ADMIN_KEY: 'decoy-admin',
         ANTHROPIC_API_KEY: 'decoy-key', ANTHROPIC_MODEL: 'decoy-model', ANTHROPIC_BASE_URL: origin + '/decoy-base',
       },
@@ -198,6 +200,20 @@ async function run(t: TestContext, args: string[], input: string, replies: Reply
   }
   return { output, inputs: bodies.map(body => body.input), cwd }
 }
+
+await test('OpenAI 限流仅重试当前模型请求，不重复审批、执行或累计用量', async t => {
+  const { inputs, output } = await run(t, ['ask', '读文件'], 'y\n', ['tool', 429, 'ok'], 0, '1')
+  assert.deepEqual(inputs[1], inputs[2])
+  assert.match(output, /HTTP 429.*第 1 次重试/)
+  assert.equal(output.split('允许 read_file').length - 1, 1)
+  assert.equal(output.split('本次服务用量').length - 1, 2)
+})
+
+await test('OpenAI 默认不重试，连接测试和已经开始的流也不重试', async t => {
+  await run(t, ['ask', '不重试'], '', [429], 1)
+  await run(t, probe, 'y\n', [429], 1, '2')
+  await run(t, ['ask', '流中断'], '', ['truncated'], 1, '2')
+})
 
 await test('OpenAI config test 确认后只发送一次固定短消息，展示用量并隐藏回复', async t => {
   const { output } = await run(t, probe, 'y\n', ['ok'])

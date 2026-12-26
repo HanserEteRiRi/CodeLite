@@ -52,6 +52,17 @@ await test('配置向导拒绝从管道读取，即使给出完整输入也不�
   assert.equal(existsSync(file), false)
 })
 
+await test('运行上限只作用于当前进程，非法值不回显或写入文件', t => {
+  const { run, file } = fixture(t)
+  const limits = { CODELITE_MAX_STEPS: '50', CODELITE_MAX_RETRIES: '3' }
+  assert.match(run('config show', limits), /每轮最多 50 步.*最多重试 3 次/)
+  assert.match(run('config show', { CODELITE_MAX_RETRIES: 'private-invalid-test' }, '', 1), /CODELITE_MAX_RETRIES/)
+  assert.match(run('config show', { CODELITE_MAX_STEPS: '0' }, '', 1), /CODELITE_MAX_STEPS/)
+  run('config save', { ...snapshot, ...limits }, 'y\n')
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /maxSteps|maxRetries/)
+  assert.match(run('config show'), /每轮最多 12 步.*最多重试 0 次/)
+})
+
 await test('config 只读显示，忽略工作区同名文件', t => {
   const { run, project, file } = fixture(t)
   mkdirSync(join(project, '.code-lite'))

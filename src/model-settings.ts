@@ -1,4 +1,5 @@
 import { MAX_OUTPUT_TOKENS } from './core/context.ts'
+import { DEFAULT_MAX_STEPS } from './core/agent.ts'
 
 export const anthropicSettings = {
   id: 'anthropic', prefix: 'ANTHROPIC', file: 'model.json', defaultURL: 'https://api.anthropic.com',
@@ -23,6 +24,15 @@ export interface Saved extends Settings {
 export type Credential = { authToken: string } | { apiKey: string }
 
 export class ConfigError extends Error {}
+
+// 运行上限只来自本次进程，避免保存或切换模型时意外改变费用策略。
+export function runLimits(env: NodeJS.ProcessEnv) {
+  const steps = env.CODELITE_MAX_STEPS?.trim() ?? String(DEFAULT_MAX_STEPS)
+  const retries = env.CODELITE_MAX_RETRIES?.trim() ?? '0'
+  if (!/^(?:[1-9]|[1-4]\d|50)$/.test(steps)) throw new ConfigError('CODELITE_MAX_STEPS 需要 1 到 50 的整数。')
+  if (!/^[0-3]$/.test(retries)) throw new ConfigError('CODELITE_MAX_RETRIES 需要 0 到 3 的整数。')
+  return { maxSteps: Number(steps), maxRetries: Number(retries) }
+}
 
 export function normalizeURL(raw: string, profile: Profile) {
   const url = URL.parse(raw)

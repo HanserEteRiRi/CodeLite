@@ -30,7 +30,7 @@ function reply(message: Anthropic.Message, batches: Map<string, Blocks>): ModelR
 }
 
 export function createAnthropicSession(input: SessionInput, restored?: unknown): ModelSession {
-  const client = createClient(input)
+  const client = createClient(input, input.retry)
   const tools = input.tools.map(({ name, description, inputSchema }) => ({ name, description, input_schema: inputSchema }))
   return createModelSession({ ...input, tools }, {
     diagnostic,

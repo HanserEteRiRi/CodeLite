@@ -4,19 +4,21 @@ import type { ConnectionOptions, ModelSession, ProbeResult, SessionInput } from 
 import { createModelSession, type Blocks } from './model-session.ts'
 import { openAIInput, openAITools } from './openai-history.ts'
 import { functionStream } from './openai-stream.ts'
+import { modelFetch, type RetryPolicy } from './model-retry.ts'
 
 interface ToolCatalog {
   tools: OpenAI.Responses.FunctionTool[]
   names: Map<string, string>
 }
 
-function createClient(config: ConnectionOptions) {
+function createClient(config: ConnectionOptions, retry?: RetryPolicy) {
   if (!('apiKey' in config) || !config.apiKey) throw new Error('缺少 OpenAI API Key')
   const ignore = () => undefined
   return new OpenAI({
     apiKey: config.apiKey, baseURL: config.baseURL + '/v1',
     adminAPIKey: null, organization: null, project: null, webhookSecret: null,
     maxRetries: 0, fetchOptions: { redirect: 'manual' },
+    ...(retry?.maxRetries && { fetch: modelFetch(retry) }),
     logLevel: 'off', logger: { debug: ignore, info: ignore, warn: ignore, error: ignore },
   })
 }
@@ -96,7 +98,7 @@ export async function probeOpenAI(
 }
 
 export function createOpenAISession(input: SessionInput, restored?: unknown): ModelSession {
-  const client = createClient(input)
+  const client = createClient(input, input.retry)
   const tools = openAITools(input.tools)
   const names = new Map(tools.map((tool, index) => [tool.name, input.tools[index]!.name]))
   if (names.size !== tools.length) throw new Error('OpenAI 工具名称冲突')

@@ -9,6 +9,8 @@ export type ToolExecutor = (
   permissions?: ToolPermissions,
 ) => Promise<ToolResult | { question: string }>
 
+export const DEFAULT_MAX_STEPS = 12
+
 export interface AgentOptions {
   turnId: string
   userMessage: string
@@ -38,7 +40,7 @@ async function runLoop(
   options: AgentOptions,
   permissionsForCall: (id: string) => ToolPermissions,
 ): Promise<TurnEvent[]> {
-  const { turnId, userMessage, model, executeTool, maxSteps = 12, signal } = options
+  const { turnId, userMessage, model, executeTool, maxSteps = DEFAULT_MAX_STEPS, signal } = options
   if (!Number.isSafeInteger(maxSteps) || maxSteps <= 0) {
     throw new RangeError('maxSteps 必须是正安全整数')
   }

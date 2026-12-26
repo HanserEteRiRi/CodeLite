@@ -390,11 +390,17 @@ codelite sessions show $sessionId
 
 | 环境变量 | 用途 |
 |---|---|
-| `CODELITE_PROVIDER` | 当前支持 `anthropic`，默认无需设置。填写未知值时，程序会在请求前停止 |
+| `CODELITE_PROVIDER` | 默认 `anthropic`，也可选 `openai`。填写未知值时，程序会在请求前停止 |
+| `OPENAI_MODEL`、`OPENAI_API_KEY`、`OPENAI_BASE_URL` | OpenAI 模型、密钥和服务根地址。官方服务默认 `https://api.openai.com` |
+| `ANTHROPIC_MODEL`、`ANTHROPIC_API_KEY` | Anthropic 模型和 API 密钥 |
+| `CODELITE_MAX_STEPS` | 一轮任务的模型决策步数上限，1 到 50，默认 12。一次决策可申请多个工具 |
+| `CODELITE_MAX_RETRIES` | 每次对话或摘要请求遇到限流或部分服务错误时允许重试的次数，0 到 3，默认 0。重试可能产生额外费用 |
 | `ANTHROPIC_AUTH_TOKEN` | 使用 Bearer 令牌认证。与 API 密钥同时设置时优先使用令牌 |
 | `ANTHROPIC_BASE_URL` | 默认使用 `https://api.anthropic.com`。自定义地址需可信并支持 Messages 流式协议，仅本机回环地址允许 HTTP |
 | `CODELITE_CONTEXT_WINDOW` | 默认按 128000 个 Token 估算窗口，预留 8192 个用于输出。请按模型能力设置大于 8192 的整数 |
 | `CODELITE_AUTO_COMPACT` | 设为 `1` 启用自动摘要，`0` 关闭。可用输入预算至少为 20000 个 Token 且新回合开始时占用达到 85% 才会尝试。每次可额外调用一次模型，连续失败 3 次后暂停 |
+
+步数和重试上限只对当前进程生效，用 `codelite config show` 查看。若希望服务临时不可用时多试一次，可以设置 `$env:CODELITE_MAX_RETRIES = "1"`。服务要求等待超过 10 秒时会停止重试。认证失败、网络异常、已经开始的流、连接检测、工具检测及工具执行都不会自动重试。
 
 ## 许可证
 

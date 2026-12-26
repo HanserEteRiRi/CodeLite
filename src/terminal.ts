@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
 import { createChat, runAsk } from './ask.ts'
 import { modelConfig } from './model-config.ts'
+import { runLimits } from './model-settings.ts'
 import type { OnlineFlags } from './cli.ts'
 import type { ReviewCommand, ReviewEdit } from './core/approval.ts'
 import { MAX_OUTPUT_TOKENS, type ContextBudget, type TokenUsage } from './core/context.ts'
@@ -255,7 +256,15 @@ async function runTerminal(
   let mcp: Awaited<ReturnType<typeof openAgentMcp>> | undefined
   try {
     if (config) {
+      let limits: ReturnType<typeof runLimits>
+      try {
+        limits = runLimits(process.env)
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : '模型运行上限无效。')
+        return 1
+      }
       display(`CodeLite · ${config.provider.label} · ${config.model} · ${new URL(config.baseURL).origin}\n工作区 ${process.cwd()}`)
+      if (limits.maxRetries) display(`模型暂时不可用时，每个请求最多重试 ${limits.maxRetries} 次，可能增加费用。`)
       const instructions = flags?.instructions
       let projectInstructions: string | undefined
       // 自动发现仅限交互终端，避免把管道里的任务或工具审批当成发送许可。
@@ -282,6 +291,11 @@ async function runTerminal(
       let usage: TokenUsage | undefined
       const options: Parameters<typeof createChat>[1] = {
         ...shared,
+        maxSteps: limits.maxSteps,
+        retry: {
+          maxRetries: limits.maxRetries,
+          onRetry: (status, attempt, ms) => display(`模型服务 HTTP ${status}，${ms} ms 后第 ${attempt} 次重试。`),
+        },
         ...(projectInstructions && { projectInstructions }),
         async confirmRead(call) {
           const action = plainText(`${call.name} ${JSON.stringify(call.input)}`)

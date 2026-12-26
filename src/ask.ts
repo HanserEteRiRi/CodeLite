@@ -8,6 +8,7 @@ import { replayTurn, type ToolCall, type TurnEvent } from './core/turn.ts'
 import type { AgentMcpTool } from './mcp-agent.ts'
 import type { ModelConfig } from './model-config.ts'
 import type { ModelTool } from './model-provider.ts'
+import type { RetryPolicy } from './model-retry.ts'
 import { createSystemPrompt } from './system-prompt.ts'
 import { openSessionLog, type SessionEventType } from './session-store.ts'
 import { askUserTool } from './tools/ask-user.ts'
@@ -46,6 +47,8 @@ const schemas: Record<string, ModelTool['inputSchema']> = {
 }
 
 interface AskOptions {
+  maxSteps?: number
+  retry?: RetryPolicy
   mcpTools?: readonly AgentMcpTool[]
   skills?: SkillAccess
   projectInstructions?: string
@@ -90,6 +93,7 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
     ...(options.skills && { skills: options.skills.catalog.entries }),
   })
   const session = await provider.createSession({
+    ...(options.retry && { retry: options.retry }),
     ...connection, systemPrompt, tools, compactableTools, onText: options.onText, onError: options.onError,
     onCompact: (count, savedBytes) => options.onCompact?.(count, savedBytes),
     onSnip: (count, savedTokens) => options.onSnip?.(count, savedTokens),
@@ -143,6 +147,7 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
         }
       })
       const events = await runAgentTurn({
+        ...(options.maxSteps !== undefined && { maxSteps: options.maxSteps }),
         turnId: randomUUID(), userMessage: prompt,
         model: {
           async respond(messages, signal) {

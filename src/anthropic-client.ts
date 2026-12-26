@@ -2,14 +2,16 @@ import Anthropic from '@anthropic-ai/sdk'
 import type { MessageStream } from '@anthropic-ai/sdk/lib/MessageStream'
 import { readTokenUsage } from './core/context.ts'
 import type { ConnectionOptions, ProbeResult } from './model-provider.ts'
+import { modelFetch, type RetryPolicy } from './model-retry.ts'
 
-export function createClient(options: ConnectionOptions) {
+export function createClient(options: ConnectionOptions, retry?: RetryPolicy) {
   const ignoreLog = () => undefined
   return new Anthropic({
     baseURL: options.baseURL,
     apiKey: 'apiKey' in options ? options.apiKey : null,
     authToken: 'authToken' in options ? options.authToken : null,
     maxRetries: 0,
+    ...(retry?.maxRetries && { fetch: modelFetch(retry) }),
     logLevel: 'off',
     logger: { debug: ignoreLog, info: ignoreLog, warn: ignoreLog, error: ignoreLog },
     fetchOptions: { redirect: 'manual' },

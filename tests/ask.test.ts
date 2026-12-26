@@ -68,7 +68,7 @@ interface RequestBody {
   messages: { role: string, content: string | { type: string, tool_use_id?: string, content?: unknown }[] }[]
 }
 
-type Mode = 'normal' | 'unauthorized' | 'missing' | 'truncated'
+type Mode = 'normal' | 'unauthorized' | 'missing' | 'truncated' | 'busy'
 type Step = Reply | ((request: RequestBody) => Reply)
 
 async function ask(t: TestContext, input: string, mode: Mode = 'normal', chat?: Step[], window?: string, autoCompact = false) {
@@ -92,6 +92,10 @@ async function fixture(t: TestContext, mode: Mode, chat?: Step[], window?: strin
     req.setEncoding('utf8').on('data', (chunk: string) => { body += chunk })
     req.on('end', () => {
       bodies.push(body)
+      if (mode === 'busy' && bodies.length === 1) {
+        res.writeHead(503, { 'Retry-After': '0' }).end('临时错误 ' + apiKey)
+        return
+      }
       if (mode === 'unauthorized') {
         res.writeHead(401, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: '恶意回显 ' + apiKey } }))
@@ -112,7 +116,7 @@ async function fixture(t: TestContext, mode: Mode, chat?: Step[], window?: strin
   await once(server, 'listening')
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
-  const run = async (input: string | { keepOpen: string, interruptAt?: string }, ...args: string[]) => {
+  const run = async (input: string | { keepOpen: string, interruptAt?: string, maxSteps?: string }, ...args: string[]) => {
     const child = spawn(process.execPath, [entry, ...args], {
       cwd, timeout: 15000, windowsHide: true,
       env: {
@@ -122,6 +126,8 @@ async function fixture(t: TestContext, mode: Mode, chat?: Step[], window?: strin
         ANTHROPIC_API_KEY: mode === 'missing' ? '' : apiKey,
         ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_MODEL: mode === 'missing' ? '' : model,
         CODELITE_CONTEXT_WINDOW: window,
+        CODELITE_MAX_RETRIES: mode === 'busy' ? '1' : undefined,
+        CODELITE_MAX_STEPS: typeof input === 'string' ? undefined : input.maxSteps,
         CODELITE_AUTO_COMPACT: autoCompact ? '1' : undefined,
       },
     })
@@ -146,6 +152,26 @@ async function fixture(t: TestContext, mode: Mode, chat?: Step[], window?: strin
   }
   return Object.assign(run, { cwd, temp })
 }
+
+await test('Anthropic 503 后继续同一请求，两次 HTTP 尝试只占一步', async t => {
+  const run = await fixture(t, 'busy', [{ text: '不可见' }, { text: '服务恢复' }])
+  const { output, requests, code } = await run({ keepOpen: '', maxSteps: '1' }, 'ask', '试一次')
+  assert.equal(code, 0, output)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[0], requests[1])
+  assert.match(output, /HTTP 503.*第 1 次重试.*服务恢复/s)
+})
+
+await test('按配置限制本轮模型步数，无效上限在网络请求前失败', async t => {
+  const run = await fixture(t, 'normal')
+  const invalid = await run({ keepOpen: '', maxSteps: '51' }, 'ask', '无效')
+  assert.match(invalid.output, /CODELITE_MAX_STEPS/)
+  assert.equal(invalid.requests.length, 0)
+  const stopped = await run({ keepOpen: 'n\n', maxSteps: '1' }, 'ask', '读取')
+  assert.equal(stopped.code, 1, stopped.output)
+  assert.equal(stopped.requests.length, 1)
+  assert.match(stopped.output, /模型请求次数已达上限/)
+})
 
 const findSchema = {
   type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false,

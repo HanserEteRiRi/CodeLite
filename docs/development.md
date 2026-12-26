@@ -496,3 +496,11 @@ Agent 只需要知道工具名称、说明和参数规则。传输层负责把�
 [连接检测入口](../src/model-connection.ts)在用户确认前说明目标服务、请求次数和输出额度。`config test --tools` 调用[工具检测器](../src/tool-probe.ts)，通过真实的模型适配器创建一次临时会话。它不会进入常规工作区装配流程，只声明 `probe_value` 一个空参数工具。
 
 模型首先申请一次调用。CodeLite 检查工具名和空参数，再生成一个随机短值。第二次请求按原调用编号回传该值，只有模型原样返回才算通过。两步使用同一个计时器，不启用摘要、重试或会话保存。使用 `node --test tests/tool-probe.test.ts tests/tool-probe-cli.test.ts` 可以在不访问真实服务的情况下验证。
+
+## 第 46 步 · 分开限制 Agent 步数和模型重试
+
+一次 Agent 步骤对应一个模型决策。每步在工具调度之前完成，模型端短暂限流时只重发同一份 HTTP 请求，不能让循环重新执行用户已批准的命令。[运行上限](../src/model-settings.ts)从当前进程读取，`CODELITE_MAX_STEPS` 默认 12，`CODELITE_MAX_RETRIES` 默认 0。连接和工具检测不接收重试策略。
+
+[传输封装](../src/model-retry.ts)只在 SDK 的 POST 文本请求得到明确的可重试状态码时工作。HTTP 429、500、502、503、504、529 可以重试，优先使用 Retry-After 秒数或日期，超过 10 秒会返回原错误。没有有效提示时从 500 毫秒开始指数退避，并加入少量随机延迟。等待服从同一个中止信号，认证失败、网络异常或已经开始的流不会自动重试。两种 SDK 自带的重试保持关闭。
+
+例如一次读取已经完成，模型接收结果时返回 429。下一次尝试使用相同的输入和调用编号，首次成功响应的用量只汇报一次。见[传输测试](../tests/model-retry.test.ts)、[OpenAI 测试](../tests/openai.test.ts)和[Anthropic 测试](../tests/ask.test.ts)。
