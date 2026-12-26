@@ -17,6 +17,8 @@ export interface AgentOptions {
   reviewEdit?: ReviewEdit
   reviewCommand?: ReviewCommand
   onEvent?: (event: TurnEvent) => void
+  onToolStart?: (tool: Pick<ToolCall, 'id' | 'name'>) => Promise<void>
+  onToolEnd?: (tool: { id: string, status: ToolResult['status'] }) => Promise<void>
   maxSteps?: number
   signal?: AbortSignal
 }
@@ -71,9 +73,12 @@ async function runLoop(
     for (const event of next) {
       if (event.type === 'assistant.final' || event.type === 'assistant.question') return events
       if (event.type !== 'tool.requested') continue
-      const callId = event.call.id
+      const { id: callId, name } = event.call
       let result: ToolResult
-      if (signal?.aborted || question !== undefined) {
+      const skip = signal?.aborted || question !== undefined
+      // 日志写入失败必须中断回合，不能当作工具错误交给模型重试。
+      if (!skip && options.onToolStart) await options.onToolStart({ id: callId, name })
+      if (skip || signal?.aborted) {
         result = { status: 'cancelled', output: '工具未执行' }
       } else {
         try {
@@ -92,6 +97,7 @@ async function runLoop(
           result = { status: 'error', output: '工具执行失败' }
         }
       }
+      if (!skip && options.onToolEnd) await options.onToolEnd({ id: callId, status: result.status })
       record({ turnId, type: 'tool.result', callId, status: result.status, output: result.output })
     }
     if (signal?.aborted) break

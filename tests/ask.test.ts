@@ -112,7 +112,7 @@ async function fixture(t: TestContext, mode: Mode, chat?: Step[], window?: strin
   await once(server, 'listening')
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
-  const run = async (input: string | { keepOpen: string }, ...args: string[]) => {
+  const run = async (input: string | { keepOpen: string, interruptAt?: string }, ...args: string[]) => {
     const child = spawn(process.execPath, [entry, ...args], {
       cwd, timeout: 15000, windowsHide: true,
       env: {
@@ -126,13 +126,20 @@ async function fixture(t: TestContext, mode: Mode, chat?: Step[], window?: strin
       },
     })
     let output = ''
+    let interrupted = false
     for (const stream of [child.stdout, child.stderr]) {
-      stream.setEncoding('utf8').on('data', (chunk: string) => { output += chunk })
+      stream.setEncoding('utf8').on('data', (chunk: string) => {
+        output += chunk
+        if (typeof input !== 'string' && input.interruptAt && !interrupted && output.includes(input.interruptAt)) {
+          interrupted = child.kill('SIGKILL')
+        }
+      })
     }
     if (typeof input === 'string') child.stdin.end(input)
     else child.stdin.write(input.keepOpen)
     const [code] = await once(child, 'close') as [number | null]
-    assert.notEqual(code, null, output)
+    if (typeof input !== 'string' && input.interruptAt) assert.ok(interrupted, output)
+    else assert.notEqual(code, null, output)
     assert.ok(!output.includes(apiKey))
     assert.deepEqual((await readdir(temp)).filter(name => name.startsWith('codelite-results-')), [])
     return { code, output, requests: bodies.map(body => JSON.parse(body) as RequestBody), cwd, temp }
@@ -964,6 +971,39 @@ function sessionId(output: string) {
   assert.ok(id, output)
   return id
 }
+
+await test('已写入文件、第二次审批期间进程退出，保留工具状态，恢复不重放未提交操作', async t => {
+  const run = await fixture(t, 'normal', [
+    { text: '上轮已完成' },
+    { text: '计划执行', calls: [
+      { id: 'write-1', name: 'write_file', input: { path: 'touch.txt', content: '执行内容' } },
+      { id: 'read-2', name: 'read_file', input: { path: 'note.txt' } },
+    ] },
+    { text: '继续工作' },
+  ])
+  const { output, cwd, temp } = await run({ keepOpen: '前一轮\n待处理任务\ny\n', interruptAt: '允许 read_file' }, 'chat', '--save')
+  const id = sessionId(output)
+  const target = join(cwd, 'touch.txt')
+  assert.equal(await readFile(target, 'utf8'), '执行内容')
+  const root = join(temp, '.code-lite', 'sessions')
+  const [folder] = await readdir(root)
+  assert.ok(folder)
+  const file = join(root, folder, id + '.jsonl')
+  const saved = await readFile(file, 'utf8')
+  assert.match(saved, /tool-start.*write-1.*tool-end.*success.*tool-start.*read-2/s)
+  assert.doesNotMatch(saved, /执行内容|待处理任务|touch\.txt|note\.txt|计划执行/)
+  const shown = await run('', 'sessions', 'show', id)
+  assert.equal(shown.code, 0, shown.output)
+  assert.match(shown.output, /write_file.*write-1.*成功.*read_file.*read-2.*结果未知/s)
+  await writeFile(target, '用户已修改')
+  const next = await run('恢复后\n', 'chat', '--resume', id)
+  assert.equal(next.code, 0, next.output)
+  assert.match(next.output, /上次记录未完成/)
+  assert.deepEqual(next.requests.at(-1)?.messages.map(item => item.role), ['user', 'assistant', 'user'])
+  assert.doesNotMatch(JSON.stringify(next.requests.at(-1)?.messages), /write-1|待处理任务|执行内容|read-2/)
+  assert.equal(await readFile(target, 'utf8'), '用户已修改')
+  assert.equal(await readFile(file, 'utf8'), saved)
+})
 
 await test('chat 恢复工具对话时不执行旧调用，重复读取仍需审批，清空后可从空历史继续', async t => {
   const run = await fixture(t, 'normal', [

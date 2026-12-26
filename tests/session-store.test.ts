@@ -4,7 +4,7 @@ import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'no
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { openSessionLog } from '../src/session-store.ts'
+import { listSessions, openSessionLog, readSessionTranscript } from '../src/session-store.ts'
 
 async function fixture(t: TestContext) {
   const base = await mkdtemp(join(tmpdir(), 'codelite-session-test-'))
@@ -131,4 +131,61 @@ await test('删除完整的中间记录或改动有效 JSON 后拒绝恢复', as
   await assert.rejects(resume())
   await writeFile(file, original.split('\n').toSpliced(1, 1).join('\n'))
   await assert.rejects(resume())
+})
+
+await test('工具开始及结束均不提交回合，恢复和列表只使用上一个检查点', async t => {
+  const { log, resume, options } = await fixture(t)
+  const checkpoint = { messages: [{ role: 'user', content: '旧标题' }] }
+  await log.append('turn', checkpoint)
+  await log.append('begin')
+  await log.append('tool-start', { id: 'one', name: 'write_file' })
+  for (const ended of [false, true]) {
+    if (ended) await log.append('tool-end', { id: 'one', status: 'success' })
+    const entry = (await listSessions(options)).sessions.find(row => row.id === log.id)
+    assert.equal(entry?.title, '旧标题')
+    assert.equal(entry?.interrupted, true)
+    const branch = await resume()
+    assert.deepEqual(branch.restored, checkpoint)
+    assert.equal(branch.interrupted, true)
+  }
+})
+
+await test('仅接受本轮逐个配对的工具记录，拒绝重复、额外字段和冲突状态', async t => {
+  const { log, file, resume } = await fixture(t)
+  const call = { id: 'a', name: 'write_file' }
+  const result = { id: 'a', status: 'success' }
+  await assert.rejects(log.append('tool-start', call))
+  await log.append('begin')
+  await assert.rejects(log.append('tool-end', result))
+  for (const invalid of [{ ...call, id: ' ' }, { ...call, name: 0 }, { ...call, input: '私密内容' }]) {
+    await assert.rejects(log.append('tool-start', invalid), /^Error: 无法读写会话日志[^私]+$/)
+  }
+  await log.append('tool-start', call)
+  await assert.rejects(log.append('tool-start', { ...call, id: 'b' }))
+  await assert.rejects(log.append('turn', { toolStatuses: [result] }))
+  for (const invalid of [{ ...result, id: 'b' }, { ...result, output: '私密内容' },
+    { ...result, status: 'unresolved' }, { ...result, status: 'constructor' }]) {
+    await assert.rejects(log.append('tool-end', invalid))
+  }
+  await log.append('tool-end', result)
+  await assert.rejects(log.append('tool-end', result))
+  await assert.rejects(log.append('tool-start', call))
+  await assert.rejects(log.append('turn', { toolStatuses: [{ ...result, status: 'error' }] }))
+  await log.append('turn', { toolStatuses: [result] })
+  await log.append('begin')
+  await log.append('tool-start', call)
+  assert.equal((await resume()).interrupted, true)
+  assert.doesNotMatch(await readFile(file, 'utf8'), /私密内容/)
+})
+
+await test('校验和正确但调用 ID 不配对的记录也不能恢复或展示', async t => {
+  const { log, file, resume, options } = await fixture(t)
+  await log.append('begin')
+  await log.append('tool-start', { id: 'a', name: 'read_file' })
+  const data = { sequence: 3, type: 'tool-end', checkpoint: { id: '私密内容', status: 'error' } }
+  const checksum = createHash('sha256').update(log.id + JSON.stringify(data)).digest('hex')
+  await appendFile(file, JSON.stringify({ ...data, checksum }) + '\n')
+  await assert.rejects(resume(), /^Error: 无法读写会话日志[^私]+$/)
+  await assert.rejects(readSessionTranscript(options, log.id), /^Error: 无法读写会话日志[^私]+$/)
+  assert.deepEqual(await listSessions(options), { sessions: [], skipped: 1 })
 })

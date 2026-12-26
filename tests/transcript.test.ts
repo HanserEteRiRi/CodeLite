@@ -161,3 +161,40 @@ await test('拒绝非法 ID、跨工作区访问和中间记录损坏的日志',
   await turn(pair('后续任务', '后续回应'))
   await assert.rejects(read())
 })
+
+await test('中断时保留已知状态，截断的结束记录保持结果未知', async t => {
+  const { log, file, read } = await fixture(t)
+  await log.append('begin')
+  for (const status of ['success', 'error', 'denied', 'cancelled']) {
+    await log.append('tool-start', { id: status, name: 'read_file' })
+    await log.append('tool-end', { id: status, status })
+  }
+  const known = await read()
+  assert.match(known, /回合未完成.*read_file \[success\]（成功）.*\[error\]（失败）.*\[denied\]（拒绝）.*\[cancelled\]（取消）/s)
+  assert.doesNotMatch(known, /结果未知/)
+  await log.append('tool-start', { id: '最后\u202e', name: '\u001b[31mrun_command\n' })
+  const pending = await read()
+  assert.match(pending, /\[cancelled\]（取消）.*run_command +\[最后\]（结果未知）/s)
+  await appendFile(file, '{"type":"tool-end","checkpoint":{"id":"最后","status":"success"')
+  assert.equal(await read(), pending)
+})
+
+await test('完整回合与停止记录取代临时工具记录，保留未执行的取消项', async t => {
+  const { log, read } = await fixture(t)
+  const call = { id: 'same', name: 'read_file' }
+  const result = { id: 'same', status: 'denied' }
+  await log.append('begin')
+  await log.append('tool-start', call)
+  await log.append('tool-end', result)
+  await log.append('turn', { messages: toolTurn('读文件', true), toolStatuses: [result] })
+  await log.append('begin')
+  await log.append('tool-start', call)
+  await log.append('stopped', {
+    status: 'cancelled', reason: '中断',
+    tools: [{ ...call, status: 'unresolved' }, { id: 'skip', name: 'write_file', status: 'cancelled' }],
+  })
+  const shown = await read()
+  assert.match(shown, /拒绝.*本地预览.*回合取消.*结果未知.*write_file.*取消/s)
+  assert.doesNotMatch(shown, /未完成/)
+  assert.equal(shown.match(/拒绝|结果未知/g)?.length, 2)
+})

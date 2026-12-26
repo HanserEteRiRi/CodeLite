@@ -102,8 +102,11 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
   async function persist(type: SessionEventType, metadata?: object) {
     if (!log) return
     try {
-      if (type === 'begin' || type === 'stopped') await log.append(type, metadata)
-      else await log.append(type, { ...session.checkpoint(), ...metadata })
+      if (type === 'turn' || type === 'summary' || type === 'clear') {
+        await log.append(type, { ...session.checkpoint(), ...metadata })
+      } else {
+        await log.append(type, metadata)
+      }
     } catch (error) {
       options.onError('会话写入失败，将停止对话。请核对工作区，已执行的操作不会自动撤销。')
       throw error
@@ -147,6 +150,10 @@ export async function createChat(config: ModelConfig, options: AskOptions, save?
           },
         },
         signal: options.signal, onEvent: options.onEvent,
+        ...(log && {
+          onToolStart: tool => persist('tool-start', tool),
+          onToolEnd: tool => persist('tool-end', tool),
+        }),
         reviewEdit: options.reviewEdit, reviewCommand: options.reviewCommand,
         async executeTool(call, signal, permissions) {
           if (['list_files', 'read_file', 'grep_files', 'read_tool_result'].includes(call.name) &&

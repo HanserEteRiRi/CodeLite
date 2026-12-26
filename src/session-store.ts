@@ -3,7 +3,7 @@ import type { BigIntStats } from 'node:fs'
 import { constants, lstat, mkdir, open, readdir, realpath, rename, unlink, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { createTranscript } from './transcript.ts'
+import { createToolJournal, createTranscript } from './transcript.ts'
 
 interface WorkspaceOptions {
   workspace: string
@@ -17,7 +17,7 @@ interface SessionOptions extends WorkspaceOptions {
   resume?: string
 }
 
-export type SessionEventType = 'begin' | 'turn' | 'summary' | 'clear' | 'stopped'
+export type SessionEventType = 'begin' | 'tool-start' | 'tool-end' | 'turn' | 'summary' | 'clear' | 'stopped'
 type VisitRecord = (type: SessionEventType, checkpoint?: unknown) => void
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -27,7 +27,7 @@ const normalize = (path: string) => process.platform === 'win32' ? path.toLowerC
 function record(id: string, sequence: number, type: SessionEventType, checkpoint?: unknown) {
   if (type === 'begin') {
     if (checkpoint !== undefined) throw new Error('开始记录不能带快照')
-  } else if (!['turn', 'summary', 'clear', 'stopped'].includes(type) ||
+  } else if (!['tool-start', 'tool-end', 'turn', 'summary', 'clear', 'stopped'].includes(type) ||
       !checkpoint || typeof checkpoint !== 'object' || Array.isArray(checkpoint)) {
     throw new Error('无效的会话记录')
   }
@@ -75,7 +75,7 @@ async function openExisting(path: string, flags: number) {
 
 // 只解析以换行结束的记录。崩溃时末尾可能只写入了半个 UTF-8 字符。
 async function restore(
-  file: FileHandle, id: string, workspace: string, expectedFingerprint?: string, visit?: VisitRecord,
+  file: FileHandle, id: string, workspace: string, expectedFingerprint?: string, visit: VisitRecord = createToolJournal().accept,
 ) {
   let restored: unknown
   let interrupted = false
@@ -97,9 +97,9 @@ async function restore(
       }
       const { type, checkpoint } = JSON.parse(line) as { type: SessionEventType, checkpoint?: unknown }
       if (record(id, ++sequence, type, checkpoint) !== line + '\n') throw new Error('会话记录损坏')
-      visit?.(type, checkpoint)
-      // 停止记录仅用于转录。续聊仍从最近一次完整提交开始。
-      interrupted = type === 'begin' || type === 'stopped'
+      visit(type, checkpoint)
+      // 即使所有工具都返回了结果，提交整轮之前也不能用它们恢复对话。
+      interrupted = type !== 'turn' && type !== 'summary' && type !== 'clear'
       if (!interrupted) restored = checkpoint
     }
   }
@@ -146,8 +146,9 @@ async function start(options: SessionOptions) {
     await file.close()
   }
 
-  async function append(type: SessionEventType, checkpoint?: unknown) {
-    const line = record(id, sequence + 1, type, checkpoint)
+  const journal = createToolJournal()
+  let writing = false
+  async function write(line: string) {
     if (normalize(await realpath(directory)) !== normalize(directory)) throw new Error('会话目录已变化')
     const out = await openExisting(path, constants.O_WRONLY | constants.O_APPEND)
     try {
@@ -159,6 +160,15 @@ async function start(options: SessionOptions) {
     } finally {
       await out.close()
     }
+  }
+  async function append(type: SessionEventType, checkpoint?: unknown) {
+    if (writing) throw new Error('会话日志不可写')
+    const line = record(id, sequence + 1, type, checkpoint)
+    journal.accept(type, checkpoint)
+    // 写入失败时尾行可能不完整，禁止再向这个文件追加。
+    writing = true
+    await write(line)
+    writing = false
   }
   return {
     id, restored, interrupted,

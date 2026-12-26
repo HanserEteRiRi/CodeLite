@@ -4,6 +4,7 @@ import { projectHistory } from './summary.ts'
 
 const labels = { success: '成功', error: '失败', denied: '拒绝', cancelled: '取消', unresolved: '结果未知' }
 const unfinished = '[回合未完成，工具执行结果未知]'
+type ToolState = { name: string, status: keyof typeof labels }
 
 function invalid(): never {
   throw new Error('会话历史无效')
@@ -31,7 +32,7 @@ function tool(name: string, id: string) {
 
 function statuses(value: unknown, stopped: boolean) {
   if (!Array.isArray(value)) invalid()
-  const result = new Map<string, { name: string, status: keyof typeof labels }>()
+  const result = new Map<string, ToolState>()
   for (const entry of value as unknown[]) {
     const item = object(entry)
     const id = text(item.id)
@@ -40,6 +41,46 @@ function statuses(value: unknown, stopped: boolean) {
     result.set(id, { name: stopped ? text(item.name) : '', status: status as keyof typeof labels })
   }
   return result
+}
+
+// 追加、恢复和查看共用同一套顺序检查。旧日志和未执行的调用可以没有执行记录。
+export function createToolJournal() {
+  const tools = new Map<string, ToolState>()
+  let started = false
+  let pending: string | undefined
+
+  function accept(type: SessionEventType, checkpoint?: unknown) {
+    if (type === 'tool-start' || type === 'tool-end') {
+      const item = object(checkpoint)
+      const id = text(item.id)
+      if (!started || Object.keys(item).length !== 2) invalid()
+      if (type === 'tool-start') {
+        if (pending !== undefined || tools.has(id)) invalid()
+        tools.set(id, { name: text(item.name), status: 'unresolved' })
+        pending = id
+      } else {
+        const status = text(item.status)
+        if (pending !== id || !Object.hasOwn(labels, status) || status === 'unresolved') invalid()
+        tools.get(id)!.status = status as ToolState['status']
+        pending = undefined
+      }
+      return
+    }
+    if (tools.size) {
+      const stopped = type === 'stopped'
+      if (!stopped && (type !== 'turn' || pending !== undefined)) invalid()
+      const final = object(checkpoint)
+      const details = statuses(stopped ? final.tools : final.toolStatuses, stopped)
+      for (const [id, state] of tools) {
+        const detail = details.get(id)
+        if (detail?.status !== state.status || (stopped && detail.name !== state.name)) invalid()
+      }
+    }
+    started = type === 'begin'
+    pending = undefined
+    tools.clear()
+  }
+  return { accept, tools }
 }
 
 function showStopped(lines: string[], checkpoint: Record<string, unknown>) {
@@ -101,9 +142,12 @@ function showHistory(lines: string[], checkpoint: Record<string, unknown>, summa
 
 export function createTranscript() {
   const lines: string[] = []
+  const journal = createToolJournal()
   let previous: SessionEventType | undefined
 
   function accept(type: SessionEventType, checkpoint?: unknown) {
+    journal.accept(type, checkpoint)
+    if (type === 'tool-start' || type === 'tool-end') return
     if (previous === 'begin' && type !== 'turn' && type !== 'stopped') lines.push(unfinished)
     if (type === 'clear') lines.push('[已清空上下文]')
     if (type === 'stopped') showStopped(lines, object(checkpoint))
@@ -114,6 +158,10 @@ export function createTranscript() {
   }
 
   function finish(truncated: boolean) {
+    if (journal.tools.size) {
+      const tools = [...journal.tools].map(([id, item]) => '工具 ' + tool(item.name, id) + '（' + labels[item.status] + '）')
+      return [...lines, '[回合未完成，请核对已执行的操作]', ...tools].join('\n')
+    }
     const warn = previous === 'begin' || truncated
     return (warn ? [...lines, unfinished] : lines).join('\n') || '暂无会话记录。'
   }

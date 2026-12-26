@@ -253,3 +253,7 @@ Node.js 26.15.0 下 npm run check 通过，361 项中 359 项通过、0 项失�
 OpenAI Responses 已接入原有工具注册与审批循环。src/openai-stream.ts 校验流式参数、调用及完成状态，src/openai-history.ts 转换工具定义和存档，src/openai.ts 仅在当前回合随工具结果续传原生推理项。检测与摘要不发工具。详见[变更日志](docs/changes/2026-12-22-006-openai-function-calling.md)。
 
 Node.js 26.15.0 下 npm run check 通过，374 项中 372 项通过、0 项失败，非 Windows 和符号链接权限用例各跳过 1 项。本机安装版已更新，回环服务验证工具执行和结果配对。尚未使用真实服务，下一步可用独立的本机配置开展小范围联调。
+
+## 2026-12-27 · 第 44 步
+
+保存型会话增加 tool-start 和 tool-end。src/core/agent.ts 在执行前和回执后等待日志同步，src/transcript.ts 还原未完成回合中的已知状态，只从上一个完整检查点续聊。已在临时项目实际中断进程并验证恢复。 Node.js 26.15.0 下 npm run check 通过，382 项中 380 项通过、0 项失败、2 项跳过。 详见[变更日志](docs/changes/2026-12-27-001-tool-journal.md)。
